@@ -68,6 +68,8 @@
 #include <sys/file.h>
 #include <sys/capability.h>
 
+#include "aicommon.h"
+
 #include "aflnet.h"
 #include <graphviz/gvc.h>
 #include <math.h>
@@ -3993,12 +3995,63 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
   //s32 fd;
   u8  keeping = 0, res;
 
+  s32 fd;
+
   if (fault == crash_mode) {
+
+    cur_hash = hash32(trace_bits, MAP_SIZE, HASH_CONST); //当前种子的路径的hash值
+
+
 
     /* Keep only if there are new bits in the map, add to queue for
        future fuzzing, etc. */
 
     if (!(hnb = has_new_bits(virgin_bits))) {
+
+      if (DL_mode && train_flag){//DL模式下,训练未完成的状态下才能够进行AI引导
+
+        //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
+        if (train_num < TRAIN_DATASET_NUM && stage_name == "havoc" ) {
+
+          #ifndef SIMPLE_FILES
+
+          fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
+
+          #else
+
+          fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
+
+          #endif /* ^!SIMPLE_FILES */
+          fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
+          if (fd < 0) PFATAL("Unable to create '%s'", fn);
+          ck_write(fd, mem, len, fn);
+          close(fd);
+          ck_free(fn);
+          train_num++;
+          return 0;
+
+
+        }
+            
+        //收集完种子进行训练
+        //种子数量达到阈值，训练完成标志为0，才能进行训练，训练标志为1则退出模型训练
+        if (train_num == TRAIN_DATASET_NUM && success_flag == 0 ) {
+
+          //训练成功后，设置训练完成标志，以免每次都进来模型训练
+          if (train_model() == 1) success_flag =1;
+
+          else if (train_model == -1) PFATAL("Failed to fork train");
+
+        }
+
+
+
+      //训练完成，不再进行训练
+      }
+
+
+
+
       if (crash_mode) total_crashes++;
       return 0;
     }
@@ -4751,6 +4804,44 @@ static void maybe_delete_out_dir(void) {
   fn = alloc_printf("%s/fuzz_bitmap", out_dir);
   if (unlink(fn) && errno != ENOENT) goto dir_cleanup_failed;
   ck_free(fn);
+
+/***********************************************************/
+
+  fn = alloc_printf("%s/train/1/", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/train", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/test/1/", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/test/2/", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/test", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/val/1/.cur_input", out_dir);
+  if (unlink(fn) && errno != ENOENT) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/val/1", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/val", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+
+/***********************************************************/
+
 
   if (!in_place_resume) {
     fn  = alloc_printf("%s/fuzzer_stats", out_dir);
@@ -7476,28 +7567,136 @@ havoc_stage:
 
     }
 
-    if (common_fuzz_stuff(argv, out_buf, temp_len))
-      goto abandon_entry;
+/******************************inference phase***********************************************/
 
-    /* out_buf might have been mangled a bit, so let's restore it to its
-       original size and shape. */
+    if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode
 
-    if (temp_len < len) out_buf = ck_realloc(out_buf, len);
-    temp_len = len;
-    memcpy(out_buf, in_buf, len);
+          havoc_seeds_count++;
 
-    /* If we're finding new stuff, let's run for a bit longer, limits
-       permitting. */
+            if (havoc_seeds_count % SHM_DATA_NUM == 0) {  //每生成够八个种子，判断完后在运行
+                havoc_seeds_count=0;
+                memset(info_data_bit[0], 0, SHM_DATA_SIZE);
+                temp_out_buf_len[0] = temp_len;
+                memcpy(info_data_bit[0],out_buf, temp_len);   //保存种子和长度
+//                temp_out_buf[0]=out_buf;
 
-    if (queued_paths != havoc_queued) {
+                //将种子数组丢入模型中，进行判断，返回判断值数组，是否需要执行
 
-      if (perf_score <= HAVOC_MAX_MULT * 100) {
-        stage_max  *= 2;
-        perf_score *= 2;
+                if(infer()) {
+
+                    success_infer=success_infer+SHM_DATA_NUM;
+
+                    for (seed_index = 0; seed_index < SHM_DATA_NUM; seed_index++) {  //判断8个种子的推断结果
+
+                        if (info_bits[seed_index] == 0) {       //如果是0就跳过
+
+                            total_execs++;
+                            infer_no_run++;
+                            show_stats();
+
+                            continue;
+                        } 
+
+                        else {                           //如果是1就运行
+
+                            infer_run++;
+                            succ_infer = 1;
+                            u8 *temp_buf;
+
+                            if (temp_out_buf_len[seed_index] < 1 || temp_out_buf_len[seed_index] > SHM_DATA_SIZE){
+
+                                temp_out_buf_len[seed_index] = SHM_DATA_SIZE;
+                            }
+
+
+                            temp_buf = ck_alloc_nozero(temp_out_buf_len[seed_index]);
+
+                            memcpy(temp_buf, info_data_bit[seed_index], temp_out_buf_len[seed_index]);
+
+                            if (common_fuzz_stuff(argv, temp_buf, temp_out_buf_len[seed_index])) {
+                                ck_free(temp_buf);
+                                goto abandon_entry;
+                            }
+
+                            ck_free(temp_buf);
+
+                            /* If we're finding new stuff, let's run for a bit longer, limits
+                           permitting. */
+                            if (queued_paths != havoc_queued) {
+
+                                if (perf_score <= HAVOC_MAX_MULT * 100) {
+                                    stage_max *= 2;
+                                    perf_score *= 2;
+                                }
+
+                                havoc_queued = queued_paths;
+
+                            }
+
+                        }
+                            //pthread_mutex_unlock(&mutex);
+
+                    }
+
+                }
+                else{
+                        havoc_seeds_count = SHM_DATA_NUM - 1;
+                        goto no_infer;
+                }
+
+                        if (temp_len < len)
+                            out_buf = ck_realloc(out_buf, len);
+
+                        temp_len = len;
+                        memcpy(out_buf, in_buf, len);
+
+            }
+
+
+            else { //不够八个种子，就先缓存下来   temp_count从1开始
+                int temp_count;
+                temp_count = havoc_seeds_count % SHM_DATA_NUM;
+                memset(info_data_bit[temp_count], 0, SHM_DATA_SIZE);
+                temp_out_buf_len[temp_count] = temp_len;
+                memcpy(info_data_bit[temp_count],out_buf, temp_len);  //保存变异后的种子,直接存入共享内存
+
+                if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+                temp_len = len;
+                memcpy(out_buf, in_buf, len);
+            }
+
+
+        }
+
+
+/******************************inference phase***********************************************/
+
+    else{
+      no_infer:
+
+      if (common_fuzz_stuff(argv, out_buf, temp_len))
+        goto abandon_entry;
+
+      /* out_buf might have been mangled a bit, so let's restore it to its
+        original size and shape. */
+
+      if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+      temp_len = len;
+      memcpy(out_buf, in_buf, len);
+
+      /* If we're finding new stuff, let's run for a bit longer, limits
+        permitting. */
+
+      if (queued_paths != havoc_queued) {
+
+        if (perf_score <= HAVOC_MAX_MULT * 100) {
+          stage_max  *= 2;
+          perf_score *= 2;
+        }
+
+        havoc_queued = queued_paths;
+
       }
-
-      havoc_queued = queued_paths;
-
     }
 
   }
@@ -8239,6 +8438,39 @@ EXP_ST void setup_dirs_fds(void) {
   if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
   ck_free(tmp);
 
+/************************************************************/
+
+  tmp = alloc_printf("%s/train", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/train/1", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/test", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/test/1/", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/test/2/", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/val/", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/val/1/", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+/************************************************************/
+
+
   /* Generally useful file descriptors. */
 
   dev_null_fd = open("/dev/null", O_RDWR);
@@ -8977,6 +9209,15 @@ int main(int argc, char** argv) {
         if (crash_mode) FATAL("Multiple -C options not supported");
         crash_mode = FAULT_CRASH;
         break;
+
+      //-----------------------------------------
+      case 'L': /* deep learning mode */
+
+          if (DL_mode) FATAL("Multiple -L options not supported");
+          DL_mode = 1;
+          setup_info_shm();
+          break;
+      //-----------------------------------------      
 
       case 'n': /* dumb mode */
 
