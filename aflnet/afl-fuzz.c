@@ -5298,8 +5298,12 @@ static void show_stats(void) {
 
   }
 
-  SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bVR bH20 bH2 bH2 bRB "\n"
-       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp);
+  // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bVR bH20 bH2 bH2 bRB "\n"
+  //      bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp);
+
+  SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
+  "  train : " cRST "%d %s  %s  %s " bSTG bV "\n",tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
+
 
   /* Provide some CPU utilization stats. */
 
