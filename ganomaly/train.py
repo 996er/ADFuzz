@@ -16,7 +16,7 @@ TRAIN GANOMALY
 ##
 # LIBRARIES
 import time
-
+import signal
 import os
 import os.path
 import shutil
@@ -170,7 +170,7 @@ def train(addr,mutex,shmdata):
 
 
 def copy2file():
-    root='/home/yu/公共的/FoRTE-FuzzBench/binutils/out_dir/'
+    root='/opt/aflnet/tutorials/lightftp/out_dir/'
 
 
     trainfile = root+'train/1/'
@@ -239,6 +239,7 @@ if __name__ == '__main__':
 
     shmid = shmget(SHM_ID, SHM_SIZE, 0O644)
 
+    # signal.pause()
 
     if shmid < 0:
 

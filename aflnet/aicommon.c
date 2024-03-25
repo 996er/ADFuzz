@@ -1,7 +1,16 @@
 
 
 #include "aicommon.h";
+int *info_bits = NULL;                /* SHM with info bitmap  */
+u8 *info_data_bit[SHM_DATA_NUM];                /* SHM with info bitmap  */
 
+
+//u8 var_bytes[MAP_SIZE];             /* Bytes that appear to be variable */
+//s32 shm_id;                         /* ID of the SHM region             */
+static s32 shm_info_id;                    /* ID of the SHM region             */
+s32 shm_info_data_id[SHM_DATA_NUM];
+u8 *temp_out_buf[SHM_DATA_NUM];
+s32 temp_out_buf_len[SHM_DATA_NUM];
 
 //配置文件读取
 static void read_config(){
@@ -14,7 +23,7 @@ static void parse_config(){
 }
 
 //模型训练
-int train_model(){
+u8 train_model(){
 
     //此函数只需要开启训练模型即可
 

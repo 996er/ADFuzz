@@ -27,24 +27,21 @@
 #define SHM_INFO_ID 123456789
 #define SHM_INFO_DATA_ID 12345671
 
-#define TRAIN_DATASET_NUM 5000
+#define TRAIN_DATASET_NUM 50
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
-static int *info_bits = NULL;                /* SHM with info bitmap  */
-static u8 *info_data_bit[SHM_DATA_NUM];                /* SHM with info bitmap  */
 
 
-//u8 var_bytes[MAP_SIZE];             /* Bytes that appear to be variable */
-//s32 shm_id;                         /* ID of the SHM region             */
-static s32 shm_info_id;                    /* ID of the SHM region             */
-static s32 shm_info_data_id[SHM_DATA_NUM];
-static u8 *temp_out_buf[SHM_DATA_NUM];
-static s32 temp_out_buf_len[SHM_DATA_NUM];
-  
-static u8 *python_path;                    /*Path to the python*/
-static u8 **model_args;                    /*model args*/
-static u8 *weight_path;                    /*Path to the weight file*/
+static u8 *python_path="/root/anaconda3/envs/ganomaly/bin/python";                    /*Path to the python*/
+static u8 **model_args={"python","/home/ADFuzz/ganomaly/train.py",
+                                "--dataset", "testMain" ,
+                                "--batchsize" ,"32" ,
+                                "--nc" ,"1" ,
+                                "--isize","32",
+                                "--niter" ,"10",
+                                "--nz" ,"100",NULL};                    /*model args*/
+static u8 *weight_path="/home/ADFuzz/ganomaly/output/ganomaly/testMain/train/weights";                    /*Path to the weight file*/
  
 static u8 DL_mode           = 0 ;
  
@@ -72,7 +69,7 @@ train_pid                   = -1;            /* PID of the train model          
 
 
 
-int train_model();
+u8 train_model();
 int infer();
 
 void remove_seeds_shm();

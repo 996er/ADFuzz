@@ -94,6 +94,12 @@
 #  define EXP_ST static
 #endif /* ^AFL_LIB */
 
+extern s32 shm_info_data_id[];
+extern u8 *temp_out_buf[];
+extern s32 temp_out_buf_len[];
+extern int *info_bits;               
+extern u8 *info_data_bit[];
+
 /* Lots of globals, but mostly for the status UI and other things where it
    really makes no sense to haul them around as function parameters. */
 
@@ -4008,7 +4014,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
     if (!(hnb = has_new_bits(virgin_bits))) {
 
-      if (DL_mode && train_flag){//DL模式下,训练未完成的状态下才能够进行AI引导
+      if (DL_mode){//DL模式下,训练未完成的状态下才能够进行AI引导
 
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
         if (train_num < TRAIN_DATASET_NUM && stage_name == "havoc" ) {
@@ -4040,7 +4046,9 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
           //训练成功后，设置训练完成标志，以免每次都进来模型训练
           if (train_model() == 1) success_flag =1;
 
-          else if (train_model == -1) PFATAL("Failed to fork train");
+          else if (train_model() == 0) ACTF("continue");
+
+          else PFATAL("Failed to fork train");
 
         }
 
@@ -5298,11 +5306,11 @@ static void show_stats(void) {
 
   }
 
-  // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bVR bH20 bH2 bH2 bRB "\n"
-  //      bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp);
+  SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bVR bH20 bH2 bH2 bRB "\n"
+       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp);
 
-  SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
-  "  train : " cRST "%d %s  %s  %s " bSTG bV "\n",tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
+  // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
+  // "  train : " cRST "%d %s  %s  %s " bSTG bV "\n",tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
 
 
   /* Provide some CPU utilization stats. */
@@ -7572,9 +7580,9 @@ havoc_stage:
     }
 
 /******************************inference phase***********************************************/
-
+    memset(temp_out_buf_len, 0, SHM_DATA_NUM);
     if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode
-
+          
           havoc_seeds_count++;
 
             if (havoc_seeds_count % SHM_DATA_NUM == 0) {  //每生成够八个种子，判断完后在运行
@@ -9068,7 +9076,7 @@ int main(int argc, char** argv) {
   gettimeofday(&tv, &tz);
   srandom(tv.tv_sec ^ tv.tv_usec ^ getpid());
 
-  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:S:M:x:QN:D:W:w:e:P:KEq:s:RFc:l:")) > 0)
+  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:L:S:M:x:QN:D:W:w:e:P:KEq:s:RFc:l:")) > 0)
 
     switch (opt) {
 

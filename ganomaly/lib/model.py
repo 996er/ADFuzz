@@ -215,7 +215,7 @@ class BaseModel():
         # Load the weights of netg and netd.
         if self.opt.load_weights:
             # path = "./output/{}/{}/train/weights/netG.pth".format(self.name.lower(), self.opt.dataset)
-            path = "/home/yu/公共的/FoRTE-FuzzBench/binutils/output/ganomaly/testMain/train/weights/netG.pth"
+            path = "/opt/aflnet/tutorials/lightftp/out_dir/ganomaly/testMain/train/weights/netG.pth"
             pretrained_dict = torch.load(path)['state_dict']
 
             try:
@@ -256,7 +256,7 @@ class BaseModel():
         with torch.no_grad():
             # Load the weights of netg and netd.
             if self.opt.load_weights:
-                path = "./output/{}/{}/train/weights/netG.pth".format(self.name.lower(), self.opt.dataset)
+                path = "./out_dir/{}/{}/train/weights/netG.pth".format(self.name.lower(), self.opt.dataset)
                 pretrained_dict = torch.load(path)['state_dict']
 
                 try:
@@ -446,7 +446,7 @@ class BaseModel():
         self.netg.eval()
         if self.opt.load_weights:
 
-            path = "/home/yu/公共的/FoRTE-FuzzBench/cjson/cjson-1.7.7/fuzzing/output_AD/ganomaly/testMain/train/weights/netG.pth"
+            path = "/opt/aflnet/tutorials/lightftp/ganomaly/testMain/train/weights/netG.pth"
             pretrained_dict = torch.load(path)['state_dict']
 
             try:
