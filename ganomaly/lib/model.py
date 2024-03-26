@@ -215,7 +215,7 @@ class BaseModel():
         # Load the weights of netg and netd.
         if self.opt.load_weights:
             # path = "./output/{}/{}/train/weights/netG.pth".format(self.name.lower(), self.opt.dataset)
-            path = "/opt/aflnet/tutorials/lightftp/out_dir/ganomaly/testMain/train/weights/netG.pth"
+            path = "/home/ADFuzz/aflnet/tutorials/lightftp/out_dir/ganomaly/testMain/train/weights/netG.pth"
             pretrained_dict = torch.load(path)['state_dict']
 
             try:
@@ -372,9 +372,9 @@ class BaseModel():
                             # test=shmdata[i].contents
                             templedata = []
                             temp_data = np.frombuffer(string_at(shmdata[i], SHM_DATA_SIZE), dtype='uint8')
-                            #  temp_data=temp_data.reshape(64,64)
+                            temp_data=temp_data.reshape(32,32)
 
-                        # datalenth = len(tempData)
+                            # datalenth = len(tempData)
                         # byte_stream = io.BytesIO(shmdata)
                             temp_data = Image.fromarray(temp_data)
 

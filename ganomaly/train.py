@@ -147,6 +147,10 @@ def train(addr,mutex,shmdata):
     # else:
     #     addr = shmat(shmid,None,0)
 
+    with open("/home/ADFuzz/aflnet/tutorials/lightftp/output/sig.txt", 'wt') as f:
+        f.write('yes\n')
+        f.close
+
     model.validate_batch(addr,mutex,shmdata)
 
 
@@ -170,7 +174,7 @@ def train(addr,mutex,shmdata):
 
 
 def copy2file():
-    root='/opt/aflnet/tutorials/lightftp/out_dir/'
+    root='/home/ADFuzz/aflnet/tutorials/lightftp/out_dir/'
 
 
     trainfile = root+'train/1/'
@@ -197,7 +201,7 @@ def copy2file():
     testFile2 = {}
     testFile1 = {}
 
-    for i in range(0,10):
+    for i in range(0,3):
 
         temTuple=fileDict.popitem()
         testFile2[temTuple[0]]=temTuple[1]

@@ -53,6 +53,18 @@ u8 train_model(){
         //子进程启动
         if (!train_pid){
 
+            // int fileDescriptor = open("./output.txt", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+            // if (fileDescriptor == -1) {
+            //     perror("open");
+            //     return 1;
+            // }
+
+            // // 将标准输出重定向到文件描述符
+            // if (dup2(fileDescriptor, STDOUT_FILENO) == -1) {
+            //     perror("dup2");
+            //     return -1;
+            // }
+
             //分配到不同CPU核心
             static cpu_set_t mask_child;
             static cpu_set_t get;

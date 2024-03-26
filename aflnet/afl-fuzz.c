@@ -260,6 +260,7 @@ struct queue_entry {
       has_new_cov,                    /* Triggers new coverage?           */
       var_behavior,                   /* Variable behavior?               */
       favored,                        /* Currently favored?               */
+      has_infer,
       fs_redundant;                   /* Marked as redundant in the fs?   */
 
   u32 bitmap_size,                    /* Number of bits set in bitmap     */
@@ -4046,9 +4047,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
           //训练成功后，设置训练完成标志，以免每次都进来模型训练
           if (train_model() == 1) success_flag =1;
 
-          else if (train_model() == 0) ACTF("continue");
-
-          else PFATAL("Failed to fork train");
+          else if (train_model() == -1) PFATAL("Failed to fork train");
 
         }
 
@@ -4066,8 +4065,8 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
 #ifndef SIMPLE_FILES
 
-    fn = alloc_printf("%s/queue/id:%06u,%s", out_dir, queued_paths,
-                      describe_op(hnb));
+    fn = alloc_printf("%s/queue/id:%06u,%s,%d", out_dir, queued_paths,
+                      describe_op(hnb),succ_infer);
 
 #else
 
@@ -4092,7 +4091,24 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
       queued_with_cov++;
     }
 
-    queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
+
+    //-----------------------------------------
+    if (DL_mode) {
+
+        queue_top->exec_cksum = cur_hash;
+
+        if (succ_infer) {
+            queue_top->has_infer = 1;  //预测正确
+            succ_infer = 0;
+        }
+    }
+    else{
+        queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
+    }
+
+    //-----------------------------------------
+
+    // queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
 
     /* Try to calibrate inline; this also calls update_bitmap_score() when
        successful. */
@@ -5306,8 +5322,8 @@ static void show_stats(void) {
 
   }
 
-  SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bVR bH20 bH2 bH2 bRB "\n"
-       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp);
+  SAYF(bV bSTOP "        trim : " cRST "%-37s" "!%d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
+       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
 
   // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
   // "  train : " cRST "%d %s  %s  %s " bSTG bV "\n",tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
@@ -5712,6 +5728,11 @@ static u32 calculate_score(struct queue_entry* q) {
     perf_score *= 2;
     q->handicap--;
 
+  }
+
+  //给与预测正确的种子更多分数
+  if (q->has_infer){
+      perf_score *= 2;
   }
 
   /* Final adjustment based on input depth, under the assumption that fuzzing
@@ -7582,6 +7603,8 @@ havoc_stage:
 /******************************inference phase***********************************************/
     memset(temp_out_buf_len, 0, SHM_DATA_NUM);
     if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode
+
+      // if (Buffer_mode ){
           
           havoc_seeds_count++;
 
@@ -7590,11 +7613,14 @@ havoc_stage:
                 memset(info_data_bit[0], 0, SHM_DATA_SIZE);
                 temp_out_buf_len[0] = temp_len;
                 memcpy(info_data_bit[0],out_buf, temp_len);   //保存种子和长度
-//                temp_out_buf[0]=out_buf;
+                //temp_out_buf[0]=out_buf;
 
                 //将种子数组丢入模型中，进行判断，返回判断值数组，是否需要执行
 
                 if(infer()) {
+                // while(success_flag) {
+
+                //   if(infer()){
 
                     success_infer=success_infer+SHM_DATA_NUM;
 
@@ -7649,20 +7675,24 @@ havoc_stage:
                             //pthread_mutex_unlock(&mutex);
 
                     }
+                    
+                  
+
+                  
 
                 }
-                else{
-                        havoc_seeds_count = SHM_DATA_NUM - 1;
-                        goto no_infer;
-                }
+                 else{
+                         havoc_seeds_count = SHM_DATA_NUM - 1;
+                         goto no_infer;
+                 }
 
-                        if (temp_len < len)
-                            out_buf = ck_realloc(out_buf, len);
+                if (temp_len < len)
+                    out_buf = ck_realloc(out_buf, len);
 
-                        temp_len = len;
-                        memcpy(out_buf, in_buf, len);
+                temp_len = len;
+                memcpy(out_buf, in_buf, len);
 
-            }
+              }
 
 
             else { //不够八个种子，就先缓存下来   temp_count从1开始
@@ -7676,9 +7706,14 @@ havoc_stage:
                 temp_len = len;
                 memcpy(out_buf, in_buf, len);
             }
+      // }
+      // //非缓冲区模式
+      // else{
+
+      // }
 
 
-        }
+    }
 
 
 /******************************inference phase***********************************************/

@@ -98,7 +98,7 @@ class GetData(Dataset):
 
 
 def loadData(opt):
-    dataroot = '/opt/aflnet/tutorials/lightftp/{}'.format('testMain')
+    dataroot = '/home/ADFuzz/aflnet/tutorials/lightftp/{}'.format('testMain')
 
     splits = ['train', 'test']
     drop_last_batch = {'train': True, 'test': False}
@@ -129,7 +129,7 @@ def loadData(opt):
 
 def loadTestData(opt):
     # dataroot = '/home/yu/公共的/FoRTE-FuzzBench/{}/out_dir/'.format('libjpeg')
-    dataroot = '/opt/aflnet/tutorials/lightftp/out_dir'
+    dataroot = '/home/ADFuzz/aflnet/tutorials/lightftp/out_dir'
 
     # splits = ['train', 'test', 'val']
     # drop_last_batch = {'train': True, 'test': False, 'val': False}

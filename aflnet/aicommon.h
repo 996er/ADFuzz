@@ -27,21 +27,25 @@
 #define SHM_INFO_ID 123456789
 #define SHM_INFO_DATA_ID 12345671
 
-#define TRAIN_DATASET_NUM 50
+#define TRAIN_DATASET_NUM 500
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
 
 
-static u8 *python_path="/root/anaconda3/envs/ganomaly/bin/python";                    /*Path to the python*/
-static u8 **model_args={"python","/home/ADFuzz/ganomaly/train.py",
+static u8 *python_path="/usr/bin/python";                    /*Path to the python*/
+static u8 *model_args[]={"python","/home/ADFuzz/ganomaly/train.py",
                                 "--dataset", "testMain" ,
                                 "--batchsize" ,"32" ,
                                 "--nc" ,"1" ,
                                 "--isize","32",
                                 "--niter" ,"10",
-                                "--nz" ,"100",NULL};                    /*model args*/
-static u8 *weight_path="/home/ADFuzz/ganomaly/output/ganomaly/testMain/train/weights";                    /*Path to the weight file*/
+				"--device","cpu",
+                                "--nz" ,"100",
+                                NULL};                    /*model args*/
+// static u8 *weight_path="/home/ADFuzz/aflnet/tutorials/lightftp/output/sig.txt"; /*Path to the weight file*/
+static u8 *weight_path="/home/ADFuzz/aflnet/tutorials/lightftp/output/ganomaly/testMain/train/weights";                    /*Path to the weight file*/
+// static u8 *weight_path="/home/ADFuzz/ganomaly/output/ganomaly/testMain/train/weights";                    /*Path to the weight file*/
  
 static u8 DL_mode           = 0 ;
  

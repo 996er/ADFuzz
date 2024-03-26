@@ -132,11 +132,11 @@
 
 /* Splicing cycle count: */
 
-#define SPLICE_CYCLES       15
+#define SPLICE_CYCLES       8 //16
 
 /* Nominal per-splice havoc cycle length: */
 
-#define SPLICE_HAVOC        32
+#define SPLICE_HAVOC        8 //32
 
 /* Maximum offset for integer addition / subtraction stages: */
 
