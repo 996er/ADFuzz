@@ -94,11 +94,13 @@
 #  define EXP_ST static
 #endif /* ^AFL_LIB */
 
-extern s32 shm_info_data_id[];
-extern u8 *temp_out_buf[];
+// extern s32 shm_info_data_id[];
+// extern u8 *temp_out_buf[];
 extern s32 temp_out_buf_len[];
 extern int *info_bits;               
 extern u8 *info_data_bit[];
+extern u8 train_flag;
+extern u32 TRAIN_DATASET_NUM;
 
 /* Lots of globals, but mostly for the status UI and other things where it
    really makes no sense to haul them around as function parameters. */
@@ -9263,6 +9265,7 @@ int main(int argc, char** argv) {
           if (DL_mode) FATAL("Multiple -L options not supported");
           DL_mode = 1;
           setup_info_shm();
+          parse_config();
           break;
       //-----------------------------------------      
 
