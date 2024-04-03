@@ -171,18 +171,4 @@ def loadTestData(opt):
 
     return dataloader
 
-#
-# dataloader=loadData()
-# dataloader=loadTestData()
-#
-#
-# for data in tqdm(dataloader['train'], leave=False, total=len(dataloader['train'])):  # tqdm添加进度条  train and test data
-#     # if torch.equal(data[1],torch.tensor([1])):
-#     print(data)
-# print(data[0].size())
-# for data in tqdm(dataloader, leave=False, total=len(dataloader)):  # test data
-    # if torch.equal(data[1],torch.tensor([1])):
 
-    #
-    # print(data)
-    # print(data[0].size())

@@ -768,6 +768,23 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
   return result;
 }
 
+void save_state_aware_to_train_file(){
+
+  unsigned int state_count;
+
+  if (!response_buf_size || !response_bytes) return;
+
+  unsigned int *state_sequence = (*extract_response_codes)(response_buf, response_buf_size, &state_count);
+
+  u8 *temp_str = state_sequence_to_string(state_sequence, state_count);
+  u8 *fname = alloc_printf("%s/collection/1/id:%06u,%s", out_dir, train_num,temp_str);
+  save_kl_messages_to_file(kl_messages, fname, 1, messages_sent);
+  ck_free(temp_str);
+  ck_free(fname);
+
+}
+
+
 /* Update state-aware variables */
 void update_state_aware_variables(struct queue_entry *q, u8 dry_run)
 {
@@ -4008,7 +4025,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
   if (fault == crash_mode) {
 
-    cur_hash = hash32(trace_bits, MAP_SIZE, HASH_CONST); //当前种子的路径的hash值
+    // cur_hash = hash32(trace_bits, MAP_SIZE, HASH_CONST); //当前种子的路径的hash值
 
 
 
@@ -4022,20 +4039,22 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
         if (train_num < TRAIN_DATASET_NUM && stage_name == "havoc" ) {
 
-          #ifndef SIMPLE_FILES
+          if (state_aware_mode) save_state_aware_to_train_file();
 
-          fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
+          // #ifndef SIMPLE_FILES
 
-          #else
+          // fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
 
-          fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
+          // #else
 
-          #endif /* ^!SIMPLE_FILES */
-          fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
-          if (fd < 0) PFATAL("Unable to create '%s'", fn);
-          ck_write(fd, mem, len, fn);
-          close(fd);
-          ck_free(fn);
+          // fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
+
+          // #endif /* ^!SIMPLE_FILES */
+          // fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
+          // if (fd < 0) PFATAL("Unable to create '%s'", fn);
+          // ck_write(fd, mem, len, fn);
+          // close(fd);
+          // ck_free(fn);
           train_num++;
           return 0;
 
@@ -4097,20 +4116,20 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     //-----------------------------------------
     if (DL_mode) {
 
-        queue_top->exec_cksum = cur_hash;
+        // queue_top->exec_cksum = cur_hash;
 
         if (succ_infer) {
             queue_top->has_infer = 1;  //预测正确
             succ_infer = 0;
         }
     }
-    else{
-        queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
-    }
+    // else{
+    //     queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
+    // }
 
     //-----------------------------------------
 
-    // queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
+    queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
 
     /* Try to calibrate inline; this also calls update_bitmap_score() when
        successful. */
@@ -4832,6 +4851,14 @@ static void maybe_delete_out_dir(void) {
   ck_free(fn);
 
 /***********************************************************/
+
+  fn = alloc_printf("%s/collection/1/", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
+
+  fn = alloc_printf("%s/collection", out_dir);
+  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
+  ck_free(fn);
 
   fn = alloc_printf("%s/train/1/", out_dir);
   if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
@@ -8488,6 +8515,14 @@ EXP_ST void setup_dirs_fds(void) {
   ck_free(tmp);
 
 /************************************************************/
+
+  tmp = alloc_printf("%s/collection", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
+
+  tmp = alloc_printf("%s/collection/1", out_dir);
+  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
+  ck_free(tmp);
 
   tmp = alloc_printf("%s/train", out_dir);
   if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
