@@ -1,12 +1,42 @@
 
 
 #include "aicommon.h";
+// int *info_bits = NULL;                /* SHM with info bitmap  */
+// u8 *info_data_bit[SHM_DATA_NUM];                /* SHM with info bitmap  */
+
+
+// u32 TRAIN_DATASET_NUM        = 0 ;
+// u8 train_flag               = 0 ;         /* the flag of the trainning        */
+
+//共享内存数据和通信信息
 int *info_bits = NULL;                /* SHM with info bitmap  */
 u8 *info_data_bit[SHM_DATA_NUM];                /* SHM with info bitmap  */
 
 
-u32 TRAIN_DATASET_NUM        = 0 ;
-u8 train_flag               = 0 ;         /* the flag of the trainning        */
+u32 TRAIN_DATASET_NUM       = 0 ;
+u8 train_flag               = 0 ;   
+
+u8 DL_mode           		= 0 ;
+ 
+u32 infer_flag       		= 0 ,
+success_infer               = 0 ,
+success_flag                = 0 ,          /* the flag of the success          */
+last_new_path               = 0 ,
+train_num                   = 0 ,
+cur_hash                    = 0 ,
+havoc_seeds_count           = 0 ,
+temp_numbers                = 0 ,
+seeds_count                 = 0 ,
+seed_index                  = 0 ;
+
+u64 infer_run        		= 0 ,
+infer_no_run                = 0 ,
+succ_infer                  = 0 ;
+
+
+s32 val_pid          		= -1,                /* PID of the inference           */
+rcv_pid                     = -1,
+train_pid                   = -1;            /* PID of the train model           */
 
 //获得文件有效行数
 int getLines_ConfigFile(FILE *file)
@@ -163,8 +193,7 @@ char** split_array(char *arr ){
 
     while (temp !=NULL ){
         args_arr = realloc (args_arr,(arglen + 1) * sizeof(char*)); 
-        // args_arr[arglen] = (char*)malloc (sizeof(char*));
-        //printf("%s",temp);
+
         args_arr[arglen] = strdup(temp);
         temp = strtok_r(NULL , " ",&pr);
         arglen++;
@@ -273,21 +302,7 @@ u8 train_model(){
 
 }
 
-// //模型成功标志
-// int model_success(){
 
-//     //判断模型训练完成
-
-//     //通过判断模型的权重文件是否已经生成
-
-//     if ((access(model_path,F_OK)) == 0 ) {
-
-//         return 1;
-//     }
-//     else return 0;
-
-
-// }
 
 //模型推理
 int infer(){

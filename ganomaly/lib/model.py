@@ -25,8 +25,8 @@ import copy
 
 
 
-SHM_DATA_SIZE = 1024
-SHM_DATA_NUM = 32
+SHM_DATA_SIZE = 4096
+SHM_DATA_NUM = 1
 
 
 class BaseModel():
@@ -397,6 +397,96 @@ class BaseModel():
                                               # data[41],data[42],data[43],data[44],data[45],data[46],data[47],data[48],data[49],data[50],
                                               # data[51],data[52],data[53],data[54],data[55],data[56],data[57],data[58],data[59],data[60],data[61],data[62],data[63]],
                                               dim=0)
+                        # testdata = torch.stack([testdata, self.input], dim=0)
+                        # print(testdata.shape)
+
+                        # print(self.input.shape)
+
+                        # time_start1 = time.time()
+                        self.fake, latent_i, latent_o = self.netg(testdata)
+                        # time_end1 = time.time()
+                        # print(' infer cost', time_end1 - time_start1)
+
+                        error = torch.mean(torch.pow((latent_i - latent_o), 2), dim=1,dtype=float)
+
+                        scores = (error - torch.as_tensor(self.min)) / (torch.as_tensor(self.max) - torch.as_tensor(self.min))
+
+                        # score = scores.item()
+
+                        for i in range(SHM_DATA_NUM):
+
+
+                            if scores[i] > 0.5 :
+                                addr[i] = 1
+
+                            else:
+                                addr[i] = 0
+
+
+                        # addr[1] = flag  # 把推理结果重新写入共享内存
+
+                        addr[SHM_DATA_NUM] = 0     # 重置为0，告知afl，调用val完成，结果在addr[1]
+
+                    mutex.release()
+                    # time_end = time.time()
+                    # print(' total cost', time_end - time_start)
+
+
+    def validate_batch_no_shm(self,addr,mutex,shmdata):
+
+        with torch.no_grad():
+
+            # self.netg.eval()
+            # outfd="/home/yu/桌面/testfd/"
+            while True:
+
+
+                if mutex.acquire(True):
+                    # time_start = time.time()
+
+                    if addr[SHM_DATA_NUM] == 1:  #info_bits[SHM_DATA_NUM] 说明afl调用infer，共享内存设置为 1
+
+            # Create big error tensor for the test set.
+                        scores = torch.zeros(size=(1,SHM_DATA_NUM), dtype=torch.float32,
+                                                     device=self.device)
+                        data=[]
+
+                        for i in range(SHM_DATA_NUM):
+                            # test = shmdata[i]
+                            # f = open(os.path.join(outfd,str(i)), 'wb+')
+                            # f.write(string_at(shmdata[i], 4096))
+                            # f.close()
+                            # temp_data=np.ctypeslib.as_array(test, shape=(32, 32))
+                            # test=shmdata[i].contents
+                            templedata = []
+                            temp_data = np.frombuffer(string_at(shmdata[i], SHM_DATA_SIZE), dtype='uint8')
+                            temp_data=temp_data.reshape(64,64) #1024=32*32   4096=64*64
+
+                            # datalenth = len(tempData)
+                        # byte_stream = io.BytesIO(shmdata)
+                            temp_data = Image.fromarray(temp_data)
+
+                        # data=torch.from_numpy(data)
+                            temp_data = self.transform(temp_data)
+                            templedata.append(temp_data)
+                            ten=torch.tensor([0])
+                            templedata.append(ten)
+                        # templedata=templedata.unsqueeze(0)
+                            self.set_input(templedata)
+                            data.append(copy.deepcopy(self.input))
+                        # print(self.input.shape)
+
+                        # self.input=self.input.unsqueeze(0)
+
+
+                        # testdata=torch.stack([data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7],data[8],data[9],data[10],
+                        #                       data[11],data[12],data[13],data[14],data[15],data[16],data[17],data[18],data[19],data[20],
+                        #                       data[21],data[22],data[23],data[24],data[25],data[26],data[27],data[28],data[29],data[30],
+                        #                       data[31]],
+                                              # data[32],data[33],data[34],data[35],data[36],data[37],data[38],data[39],data[40],
+                                              # data[41],data[42],data[43],data[44],data[45],data[46],data[47],data[48],data[49],data[50],
+                                              # data[51],data[52],data[53],data[54],data[55],data[56],data[57],data[58],data[59],data[60],data[61],data[62],data[63]],
+                        #                       dim=0)
                         # testdata = torch.stack([testdata, self.input], dim=0)
                         # print(testdata.shape)
 

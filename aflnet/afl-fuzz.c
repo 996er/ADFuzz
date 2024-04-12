@@ -68,7 +68,7 @@
 #include <sys/file.h>
 #include <sys/capability.h>
 
-#include "aicommon.h"
+
 
 #include "aflnet.h"
 #include <graphviz/gvc.h>
@@ -94,13 +94,16 @@
 #  define EXP_ST static
 #endif /* ^AFL_LIB */
 
-// extern s32 shm_info_data_id[];
-// extern u8 *temp_out_buf[];
-extern s32 temp_out_buf_len[];
-extern int *info_bits;               
-extern u8 *info_data_bit[];
-extern u8 train_flag;
-extern u32 TRAIN_DATASET_NUM;
+// // extern s32 shm_info_data_id[];
+// // extern u8 *temp_out_buf[];
+// extern s32 temp_out_buf_len[];
+// extern int *info_bits;               
+// extern u8 *info_data_bit[];
+// extern u8 train_flag;
+// extern u32 TRAIN_DATASET_NUM;
+
+
+
 
 /* Lots of globals, but mostly for the status UI and other things where it
    really makes no sense to haul them around as function parameters. */
@@ -768,6 +771,35 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
   return result;
 }
 
+/***********************************DL MODE*****************************************/
+
+#include "aicommon.h"
+
+
+extern int *info_bits              ;                /* SHM with info bitmap  */
+extern u8 *info_data_bit[]         ;                /* SHM with info bitmap  */
+extern u32 TRAIN_DATASET_NUM       ;
+extern u8 train_flag               ;   
+extern u8 DL_mode                  ;
+extern u32 infer_flag              ,
+success_infer                      ,
+success_flag                       ,          /* the flag of the success          */
+last_new_path                      ,
+train_num                          ,
+cur_hash                           ,
+havoc_seeds_count                  ,
+temp_numbers                       ,
+seeds_count                        ,
+seed_index                         ;
+extern u64 infer_run               ,
+infer_no_run                       ,
+succ_infer                         ;
+extern s32 val_pid                 ,                /* PID of the inference           */
+rcv_pid                            ,
+train_pid                          ;   
+
+
+
 void save_state_aware_to_train_file(){
 
   unsigned int state_count;
@@ -783,6 +815,112 @@ void save_state_aware_to_train_file(){
   ck_free(fname);
 
 }
+
+void splice_msg(u8* out_buf, u32 len){
+  u32 region_count = 0;
+  region_t *regions = (*extract_requests)(out_buf, len, &region_count);
+  if (!region_count) PFATAL("AFLNet Region count cannot be Zero");
+
+  // update kl_messages linked list
+  u32 i;
+  kliter_t(lms) *prev_last_message, *cur_last_message;
+  prev_last_message = get_last_message(kl_messages);
+
+  // limit the #messages based on max_seed_region_count to reduce overhead
+  for (i = 0; i < region_count; i++) {
+  u32 len;
+  //Identify region size
+  if (i == max_seed_region_count) {
+      len = regions[region_count - 1].end_byte - regions[i].start_byte + 1;
+  } else {
+      len = regions[i].end_byte - regions[i].start_byte + 1;
+  }
+
+  //Create a new message
+  message_t *m = (message_t *) ck_alloc(sizeof(message_t));
+  m->mdata = (char *) ck_alloc(len);
+  m->msize = len;
+  if (m->mdata == NULL) PFATAL("Unable to allocate memory region to store new message");
+  memcpy(m->mdata, &out_buf[regions[i].start_byte], len);
+
+  //Insert the message to the linked list
+  *kl_pushp(lms, kl_messages) = m;
+
+  //Update M2_next in case it points to the tail (M3 is empty)
+  //because the tail in klist is updated once a new entry is pushed into it
+  //in fact, the old tail storage is used to store the newly added entry and a new tail is created
+  if (M2_next->next == kl_end(kl_messages)) {
+      M2_next = kl_end(kl_messages);
+  }
+
+  if (i == max_seed_region_count) break;
+  }
+  ck_free(regions);
+
+  cur_last_message = get_last_message(kl_messages);
+
+  // update the linked list with the new M2 & free the previous M2
+
+  //detach the head of previous M2 from the list
+  kliter_t(lms) *old_M2_start;
+  if (M2_prev == NULL) {
+  old_M2_start = kl_begin(kl_messages);
+  kl_begin(kl_messages) = kl_next(prev_last_message);
+  kl_next(cur_last_message) = M2_next;
+  kl_next(prev_last_message) = kl_end(kl_messages);
+  } else {
+  old_M2_start = kl_next(M2_prev);
+  kl_next(M2_prev) = kl_next(prev_last_message);
+  kl_next(cur_last_message) = M2_next;
+  kl_next(prev_last_message) = kl_end(kl_messages);
+  }
+
+  // free the previous M2
+  kliter_t(lms) *cur_it, *next_it;
+  cur_it = old_M2_start;
+  next_it = kl_next(cur_it);
+  do {
+  ck_free(kl_val(cur_it)->mdata);
+  ck_free(kl_val(cur_it));
+  kmp_free(lms, kl_messages->mp, cur_it);
+  --kl_messages->size;
+
+  cur_it = next_it;
+  next_it = kl_next(next_it);
+  } while(cur_it != M2_next);
+
+}
+
+void save_kl_messages_to_shm(klist_t(lms) *kl_messages)
+{
+  u8 *mem = NULL;
+  u32 len = 0, message_size = 0;
+  kliter_t(lms) *it;
+
+  //Iterate through all messages in the linked list
+  for (it = kl_begin(kl_messages); it != kl_end(kl_messages); it = kl_next(it)) {
+    message_size = kl_val(it)->msize;
+
+    mem = (u8 *)ck_realloc(mem, len + message_size);
+
+    //Save packet content
+    memcpy(&mem[len], kl_val(it)->mdata, message_size);
+    len = len + message_size;
+    
+
+  }
+
+  //将拼接好的message存入共享内存
+  memcpy(mem,info_data_bit,len);
+
+
+  //Free the temporary buffer
+  ck_free(mem);
+
+}
+
+/***********************************DL MODE*****************************************/
+
 
 
 /* Update state-aware variables */
@@ -5554,79 +5692,83 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
 
   /* AFLNet update kl_messages linked list */
 
-  // parse the out_buf into messages
-  u32 region_count = 0;
-  region_t *regions = (*extract_requests)(out_buf, len, &region_count);
-  if (!region_count) PFATAL("AFLNet Region count cannot be Zero");
+  if (!success_flag){
 
-  // update kl_messages linked list
-  u32 i;
-  kliter_t(lms) *prev_last_message, *cur_last_message;
-  prev_last_message = get_last_message(kl_messages);
+    // parse the out_buf into messages
+    u32 region_count = 0;
+    region_t *regions = (*extract_requests)(out_buf, len, &region_count);
+    if (!region_count) PFATAL("AFLNet Region count cannot be Zero");
 
-  // limit the #messages based on max_seed_region_count to reduce overhead
-  for (i = 0; i < region_count; i++) {
-    u32 len;
-    //Identify region size
-    if (i == max_seed_region_count) {
-      len = regions[region_count - 1].end_byte - regions[i].start_byte + 1;
+    // update kl_messages linked list
+    u32 i;
+    kliter_t(lms) *prev_last_message, *cur_last_message;
+    prev_last_message = get_last_message(kl_messages);
+
+    // limit the #messages based on max_seed_region_count to reduce overhead
+    for (i = 0; i < region_count; i++) {
+      u32 len;
+      //Identify region size
+      if (i == max_seed_region_count) {
+        len = regions[region_count - 1].end_byte - regions[i].start_byte + 1;
+      } else {
+        len = regions[i].end_byte - regions[i].start_byte + 1;
+      }
+
+      //Create a new message
+      message_t *m = (message_t *) ck_alloc(sizeof(message_t));
+      m->mdata = (char *) ck_alloc(len);
+      m->msize = len;
+      if (m->mdata == NULL) PFATAL("Unable to allocate memory region to store new message");
+      memcpy(m->mdata, &out_buf[regions[i].start_byte], len);
+
+      //Insert the message to the linked list
+      *kl_pushp(lms, kl_messages) = m;
+
+      //Update M2_next in case it points to the tail (M3 is empty)
+      //because the tail in klist is updated once a new entry is pushed into it
+      //in fact, the old tail storage is used to store the newly added entry and a new tail is created
+      if (M2_next->next == kl_end(kl_messages)) {
+        M2_next = kl_end(kl_messages);
+      }
+
+      if (i == max_seed_region_count) break;
+    }
+    ck_free(regions);
+
+    cur_last_message = get_last_message(kl_messages);
+
+    // update the linked list with the new M2 & free the previous M2
+
+    //detach the head of previous M2 from the list
+    kliter_t(lms) *old_M2_start;
+    if (M2_prev == NULL) {
+      old_M2_start = kl_begin(kl_messages);
+      kl_begin(kl_messages) = kl_next(prev_last_message);
+      kl_next(cur_last_message) = M2_next;
+      kl_next(prev_last_message) = kl_end(kl_messages);
     } else {
-      len = regions[i].end_byte - regions[i].start_byte + 1;
+      old_M2_start = kl_next(M2_prev);
+      kl_next(M2_prev) = kl_next(prev_last_message);
+      kl_next(cur_last_message) = M2_next;
+      kl_next(prev_last_message) = kl_end(kl_messages);
     }
 
-    //Create a new message
-    message_t *m = (message_t *) ck_alloc(sizeof(message_t));
-    m->mdata = (char *) ck_alloc(len);
-    m->msize = len;
-    if (m->mdata == NULL) PFATAL("Unable to allocate memory region to store new message");
-    memcpy(m->mdata, &out_buf[regions[i].start_byte], len);
+    // free the previous M2
+    kliter_t(lms) *cur_it, *next_it;
+    cur_it = old_M2_start;
+    next_it = kl_next(cur_it);
+    do {
+      ck_free(kl_val(cur_it)->mdata);
+      ck_free(kl_val(cur_it));
+      kmp_free(lms, kl_messages->mp, cur_it);
+      --kl_messages->size;
 
-    //Insert the message to the linked list
-    *kl_pushp(lms, kl_messages) = m;
+      cur_it = next_it;
+      next_it = kl_next(next_it);
+    } while(cur_it != M2_next);
 
-    //Update M2_next in case it points to the tail (M3 is empty)
-    //because the tail in klist is updated once a new entry is pushed into it
-    //in fact, the old tail storage is used to store the newly added entry and a new tail is created
-    if (M2_next->next == kl_end(kl_messages)) {
-      M2_next = kl_end(kl_messages);
-    }
 
-    if (i == max_seed_region_count) break;
   }
-  ck_free(regions);
-
-  cur_last_message = get_last_message(kl_messages);
-
-  // update the linked list with the new M2 & free the previous M2
-
-  //detach the head of previous M2 from the list
-  kliter_t(lms) *old_M2_start;
-  if (M2_prev == NULL) {
-    old_M2_start = kl_begin(kl_messages);
-    kl_begin(kl_messages) = kl_next(prev_last_message);
-    kl_next(cur_last_message) = M2_next;
-    kl_next(prev_last_message) = kl_end(kl_messages);
-  } else {
-    old_M2_start = kl_next(M2_prev);
-    kl_next(M2_prev) = kl_next(prev_last_message);
-    kl_next(cur_last_message) = M2_next;
-    kl_next(prev_last_message) = kl_end(kl_messages);
-  }
-
-  // free the previous M2
-  kliter_t(lms) *cur_it, *next_it;
-  cur_it = old_M2_start;
-  next_it = kl_next(cur_it);
-  do {
-    ck_free(kl_val(cur_it)->mdata);
-    ck_free(kl_val(cur_it));
-    kmp_free(lms, kl_messages->mp, cur_it);
-    --kl_messages->size;
-
-    cur_it = next_it;
-    next_it = kl_next(next_it);
-  } while(cur_it != M2_next);
-
   /* End of AFLNet code */
 
   fault = run_target(argv, exec_tmout);
@@ -7630,120 +7772,44 @@ havoc_stage:
     }
 
 /******************************inference phase***********************************************/
-    memset(temp_out_buf_len, 0, SHM_DATA_NUM);
+    // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
     if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode
 
-      // if (Buffer_mode ){
-          
-          havoc_seeds_count++;
+      splice_msg(out_buf,temp_len);  //拼接消息链
 
-            if (havoc_seeds_count % SHM_DATA_NUM == 0) {  //每生成够八个种子，判断完后在运行
-                havoc_seeds_count=0;
-                memset(info_data_bit[0], 0, SHM_DATA_SIZE);
-                temp_out_buf_len[0] = temp_len;
-                memcpy(info_data_bit[0],out_buf, temp_len);   //保存种子和长度
-                //temp_out_buf[0]=out_buf;
+      save_kl_messages_to_shm(kl_messages); //将消息链存入共享内存
 
-                //将种子数组丢入模型中，进行判断，返回判断值数组，是否需要执行
+      if (infer()){
 
-                if(infer()) {
-                // while(success_flag) {
+        if(*info_bits){ //推理成功，认为该种子应该执行
 
-                //   if(infer()){
+          infer_run++;
 
-                    success_infer=success_infer+SHM_DATA_NUM;
+          if(common_fuzz_stuff(argv, out_buf, temp_len)){
+            ck_free(out_buf);
+            goto abandon_entry;
+          }
 
-                    for (seed_index = 0; seed_index < SHM_DATA_NUM; seed_index++) {  //判断8个种子的推断结果
+        }
+        else{
 
-                        if (info_bits[seed_index] == 0) {       //如果是0就跳过
+          infer_no_run++;
 
-                            total_execs++;
-                            infer_no_run++;
-                            show_stats();
+        }
 
-                            continue;
-                        } 
+      }
+      
+      else{ //还没训练好
 
-                        else {                           //如果是1就运行
+        havoc_seeds_count = SHM_DATA_NUM - 1;
+        goto no_infer;
 
-                            infer_run++;
-                            succ_infer = 1;
-                            u8 *temp_buf;
-
-                            if (temp_out_buf_len[seed_index] < 1 || temp_out_buf_len[seed_index] > SHM_DATA_SIZE){
-
-                                temp_out_buf_len[seed_index] = SHM_DATA_SIZE;
-                            }
-
-
-                            temp_buf = ck_alloc_nozero(temp_out_buf_len[seed_index]);
-
-                            memcpy(temp_buf, info_data_bit[seed_index], temp_out_buf_len[seed_index]);
-
-                            if (common_fuzz_stuff(argv, temp_buf, temp_out_buf_len[seed_index])) {
-                                ck_free(temp_buf);
-                                goto abandon_entry;
-                            }
-
-                            ck_free(temp_buf);
-
-                            /* If we're finding new stuff, let's run for a bit longer, limits
-                           permitting. */
-                            if (queued_paths != havoc_queued) {
-
-                                if (perf_score <= HAVOC_MAX_MULT * 100) {
-                                    stage_max *= 2;
-                                    perf_score *= 2;
-                                }
-
-                                havoc_queued = queued_paths;
-
-                            }
-
-                        }
-                            //pthread_mutex_unlock(&mutex);
-
-                    }
-                    
-                  
-
-                  
-
-                }
-                 else{
-                         havoc_seeds_count = SHM_DATA_NUM - 1;
-                         goto no_infer;
-                 }
-
-                if (temp_len < len)
-                    out_buf = ck_realloc(out_buf, len);
-
-                temp_len = len;
-                memcpy(out_buf, in_buf, len);
-
-              }
-
-
-            else { //不够八个种子，就先缓存下来   temp_count从1开始
-                int temp_count;
-                temp_count = havoc_seeds_count % SHM_DATA_NUM;
-                memset(info_data_bit[temp_count], 0, SHM_DATA_SIZE);
-                temp_out_buf_len[temp_count] = temp_len;
-                memcpy(info_data_bit[temp_count],out_buf, temp_len);  //保存变异后的种子,直接存入共享内存
-
-                if (temp_len < len) out_buf = ck_realloc(out_buf, len);
-                temp_len = len;
-                memcpy(out_buf, in_buf, len);
-            }
-      // }
-      // //非缓冲区模式
-      // else{
-
-      // }
+      }
 
 
     }
 
+  
 
 /******************************inference phase***********************************************/
 
@@ -7774,6 +7840,36 @@ havoc_stage:
 
       }
     }
+
+
+/*************************************orig*********************************************/
+
+    // if (common_fuzz_stuff(argv, out_buf, temp_len))
+    //   goto abandon_entry;
+
+    // /* out_buf might have been mangled a bit, so let's restore it to its
+    //    original size and shape. */
+
+    // if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+    // temp_len = len;
+    // memcpy(out_buf, in_buf, len);
+
+    // /* If we're finding new stuff, let's run for a bit longer, limits
+    //    permitting. */
+
+    // if (queued_paths != havoc_queued) {
+
+    //   if (perf_score <= HAVOC_MAX_MULT * 100) {
+    //     stage_max  *= 2;
+    //     perf_score *= 2;
+    //   }
+
+    //   havoc_queued = queued_paths;
+
+    // }
+
+
+/*************************************orig*********************************************/
 
   }
 
