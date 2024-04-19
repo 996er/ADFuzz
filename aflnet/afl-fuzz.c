@@ -911,7 +911,8 @@ void save_kl_messages_to_shm(klist_t(lms) *kl_messages)
   }
 
   //将拼接好的message存入共享内存
-  memcpy(mem,info_data_bit,len);
+  if (len > SHM_DATA_SIZE) len = SHM_DATA_SIZE ;
+  memcpy(info_data_bit[0],mem,len);
 
 
   //Free the temporary buffer
@@ -4179,25 +4180,14 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
           if (state_aware_mode) save_state_aware_to_train_file();
 
-          // #ifndef SIMPLE_FILES
 
-          // fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
-
-          // #else
-
-          // fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
-
-          // #endif /* ^!SIMPLE_FILES */
-          // fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
-          // if (fd < 0) PFATAL("Unable to create '%s'", fn);
-          // ck_write(fd, mem, len, fn);
-          // close(fd);
-          // ck_free(fn);
           train_num++;
           return 0;
 
 
         }
+
+        // success_flag = 1 ;  //test
             
         //收集完种子进行训练
         //种子数量达到阈值，训练完成标志为0，才能进行训练，训练标志为1则退出模型训练
@@ -5489,7 +5479,7 @@ static void show_stats(void) {
 
   }
 
-  SAYF(bV bSTOP "        trim : " cRST "%-37s" "!%d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
+  SAYF(bV bSTOP "        trim : " cRST "%-37s" " !%d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
        bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
 
   // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
@@ -7773,37 +7763,46 @@ havoc_stage:
 
 /******************************inference phase***********************************************/
     // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
-    if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode
+    if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
 
       splice_msg(out_buf,temp_len);  //拼接消息链
 
+      memset(info_data_bit[0], 0, SHM_DATA_SIZE); //初始化共享内存
+
       save_kl_messages_to_shm(kl_messages); //将消息链存入共享内存
 
-      if (infer()){
+      //消息链已存入共享内存，肯定需要等待推理结果
 
-        if(*info_bits){ //推理成功，认为该种子应该执行
+      while(1){    //所以等待推理结束再退出循环
 
-          infer_run++;
+        if (infer()){   //判断推理结果
 
-          if(common_fuzz_stuff(argv, out_buf, temp_len)){
-            ck_free(out_buf);
-            goto abandon_entry;
+          if(*info_bits){ //推理成功，认为该种子应该执行
+
+            infer_run++;
+            goto infer_run; //执行
+
+          }
+          else{   //推理认为该种子应该丢弃
+
+            infer_no_run++;
+            total_execs++;
+
+            goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
+
           }
 
-        }
-        else{
-
-          infer_no_run++;
+          
 
         }
+        
+        // else{ //还没训练好
 
-      }
+        //   havoc_seeds_count = SHM_DATA_NUM - 1;
+        //   goto no_infer;
+
+        // }
       
-      else{ //还没训练好
-
-        havoc_seeds_count = SHM_DATA_NUM - 1;
-        goto no_infer;
-
       }
 
 
@@ -7814,13 +7813,15 @@ havoc_stage:
 /******************************inference phase***********************************************/
 
     else{
-      no_infer:
+      infer_run: //推理成功阶段与执行阶段无异
 
       if (common_fuzz_stuff(argv, out_buf, temp_len))
         goto abandon_entry;
 
       /* out_buf might have been mangled a bit, so let's restore it to its
         original size and shape. */
+
+      skip_run:
 
       if (temp_len < len) out_buf = ck_realloc(out_buf, len);
       temp_len = len;
@@ -7988,7 +7989,7 @@ abandon_entry:
     queue_cur->was_fuzzed = 1;
     was_fuzzed_map[get_state_index(target_state_id)][queue_cur->index] = 1;
     pending_not_fuzzed--;
-    if (queue_cur->favored) pending_favored--;
+    if (queue_cur->favored && pending_favored > 0 ) pending_favored--;
   }
 
   //munmap(orig_in, queue_cur->len);

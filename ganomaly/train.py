@@ -151,7 +151,7 @@ def train(addr,mutex,shmdata):
     #     f.write('yes\n')
     #     f.close
 
-    model.validate_batch(addr,mutex,shmdata)
+    model.validate_batch_no_shm(addr,mutex,shmdata)
 
 
     # while True:
@@ -282,11 +282,11 @@ def copy2file():
 
 if __name__ == '__main__':
 
-    SHM_SIZE = 33
+    SHM_SIZE = 2
     SHM_ID = 123456789
     SHM_DATA_ID = 12345671
-    SHM_DATA_SIZE = 1024
-    SHM_DATA_NUM = 32
+    SHM_DATA_SIZE = 4096
+    SHM_DATA_NUM = 1
 
     try:
         rt = CDLL('librt.so')
