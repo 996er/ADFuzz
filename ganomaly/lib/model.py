@@ -525,7 +525,12 @@ class BaseModel():
 
                         # addr[1] = flag  # 
 
-                        addr[SHM_DATA_NUM] = 0     # 
+                        addr[SHM_DATA_NUM] = 0     
+
+                    elif  addr[SHM_DATA_NUM] == 2:
+                        mutex.release()
+                        break
+                        #重新训练
 
                     mutex.release()
                     # time_end = time.time()

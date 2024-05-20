@@ -212,7 +212,10 @@ EXP_ST u64 total_crashes,             /* Total number of crashes          */
            bytes_trim_in,             /* Bytes coming into the trimmer    */
            bytes_trim_out,            /* Bytes coming outa the trimmer    */
            blocks_eff_total,          /* Blocks subject to effector maps  */
-           blocks_eff_select;         /* Blocks selected as fuzzable      */
+           blocks_eff_select,         /* Blocks selected as fuzzable      */
+           cycles_train_finds_begin,
+           cycles_train_finds_end,
+           cycles_train_finds_gap;
 
 static u32 subseq_tmouts;             /* Number of timeouts in a row      */
 
@@ -782,15 +785,13 @@ extern u32 TRAIN_DATASET_NUM       ;
 extern u8 train_flag               ;   
 extern u8 DL_mode                  ;
 extern u32 infer_flag              ,
-success_infer                      ,
+success_infer_num                  ,
 success_flag                       ,          /* the flag of the success          */
 last_new_path                      ,
 train_num                          ,
 cur_hash                           ,
-havoc_seeds_count                  ,
-temp_numbers                       ,
-seeds_count                        ,
-seed_index                         ;
+restart_flag                       ;
+
 extern u64 infer_run               ,
 infer_no_run                       ,
 succ_infer                         ;
@@ -4194,11 +4195,18 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
         if (train_num == TRAIN_DATASET_NUM && success_flag == 0 ) {
 
           //训练成功后，设置训练完成标志，以免每次都进来模型训练
-          if (train_model() == 1) success_flag =1;
+          if (train_model() == 1){
+
+
+            success_flag =1;
+         
+            
+          } 
 
           else if (train_model() == -1) PFATAL("Failed to fork train");
 
         }
+
 
 
 
@@ -5225,11 +5233,35 @@ static void show_stats(void) {
     if (cycles_wo_finds < 25 || min_wo_finds < 30) strcpy(tmp, cYEL); else
 
     /* No finds for a long time and no test cases to try. */
-    if (cycles_wo_finds > 100 && !pending_not_fuzzed && min_wo_finds > 120)
-      strcpy(tmp, cLGN);
+    if (cycles_wo_finds > 100 && !pending_not_fuzzed && min_wo_finds > 120) strcpy(tmp, cLGN);
 
     /* Default: cautiously OK to stop? */
     else strcpy(tmp, cLBL);
+
+
+    /*restart mode to train*/
+    cycles_train_finds_gap = (cur_ms - cycles_train_finds_begin) / 1000 / 60;
+    
+    if ( min_wo_finds > 60 ){ //距离上次发现新路径过去一小时
+
+      //距离上次训练过去90分钟，如果还没发现新路径，距离上次发现新路径过去了150分钟
+      if (!restart_flag && success_flag && cycles_train_finds_gap > 90 ){ 
+
+        cycles_train_finds_begin = cur_ms;
+
+        restart_flag = 1 ;      //重新训练标志，控制变异器不走推理
+        
+        success_flag = 0;       //训练完成时标志
+
+        train_flag++;       //训练重新开始
+
+        train_num    = 0;
+
+        restart_train();        //用来通知AI模型
+
+
+      }  
+    }
 
   }
 
@@ -5479,11 +5511,8 @@ static void show_stats(void) {
 
   }
 
-  SAYF(bV bSTOP "        trim : " cRST "%-37s" " !%d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
-       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
-
-  // SAYF(bV bSTOP "        trim : " cRST "%-37s " bSTG bV bSTOP
-  // "  train : " cRST "%d %s  %s  %s " bSTG bV "\n",tmp,train_flag,DI(success_infer),DI(infer_run),DI(infer_no_run));
+  SAYF(bV bSTOP "        trim : " cRST "%-37s" " !%d %d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
+       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,restart_flag,train_flag,DI(success_infer_num),DI(infer_run),DI(infer_no_run));
 
 
   /* Provide some CPU utilization stats. */
@@ -7763,7 +7792,7 @@ havoc_stage:
 
 /******************************inference phase***********************************************/
     // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
-    if (DL_mode && success_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
+    if (DL_mode && success_flag && !restart_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
 
       splice_msg(out_buf,temp_len);  //拼接消息链
 
@@ -7796,12 +7825,6 @@ havoc_stage:
 
         }
         
-        // else{ //还没训练好
-
-        //   havoc_seeds_count = SHM_DATA_NUM - 1;
-        //   goto no_infer;
-
-        // }
       
       }
 
@@ -9654,6 +9677,8 @@ int main(int argc, char** argv) {
   check_binary(argv[optind]);
 
   start_time = get_cur_time();
+
+  cycles_train_finds_begin = start_time;
 
   if (qemu_mode)
     use_argv = get_qemu_argv(argv[0], argv + optind, argc - optind);

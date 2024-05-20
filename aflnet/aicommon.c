@@ -19,15 +19,14 @@ u8 train_flag               = 0 ;
 u8 DL_mode           		= 0 ;
  
 u32 infer_flag       		= 0 ,
-success_infer               = 0 ,
+success_infer_num           = 0 ,
 success_flag                = 0 ,          /* the flag of the success          */
 last_new_path               = 0 ,
 train_num                   = 0 ,
 cur_hash                    = 0 ,
-havoc_seeds_count           = 0 ,
-temp_numbers                = 0 ,
-seeds_count                 = 0 ,
-seed_index                  = 0 ;
+restart_flag                = 0 ,       //重启训练
+re_collect_flag             = 0 ;
+
 
 u64 infer_run        		= 0 ,
 infer_no_run                = 0 ,
@@ -252,7 +251,7 @@ u8 train_model(){
         
         //保证只训练一次
         train_flag = 1;
-
+        
         train_pid=fork();
 
         //失败
@@ -281,20 +280,25 @@ u8 train_model(){
         }
 
     }
+
+    else if ( train_flag > 1 && !re_collect_flag){   //每次执行一次
+        re_collect_flag = 1;    
+        re_collect();   //通知一次AI模型收集完成
+    }
     
-    else{
+ 
 
-        //判断weight文件是否存在，存在则训练完成，开启预测模式
-        //char * model_path ="/home/yu/公共的/FoRTE-FuzzBench/binutils/output/ganomaly/testMain/domain.txt";
+    //判断weight文件是否存在，存在则训练完成，开启预测模式
+    //char * model_path ="/home/yu/公共的/FoRTE-FuzzBench/binutils/output/ganomaly/testMain/domain.txt";
 
-        if ( (access(weight_path, F_OK)) == 0 ) {
+    if ( (access(weight_path, F_OK)) == 0 ) {
 
-            return 1;   //说明weight文件存在
-
-        }
-            
+        return 1;   //说明weight文件存在
 
     }
+            
+
+    
 
     return 0;  //正常训练但是还没训练完成
 
@@ -381,7 +385,37 @@ void setup_info_shm(){
 }
 
 
+void restart_train(){
 
 
+    pthread_mutex_lock(&mutex);
+
+    info_bits[SHM_DATA_NUM] = 2; //通知模型等待fuzzer收集种子完成
+
+    pthread_mutex_unlock(&mutex);
+
+    restart_flag = 0;           //开启过了，参数归零
+
+    re_collect_flag = 0;        //打开收集
+
+    success_infer_num++;      //开启模型训练次数统计
+
+    //删除之前的数据文件
+
+
+}
+
+void re_collect(){
+
+
+    pthread_mutex_lock(&mutex);
+
+    info_bits[SHM_DATA_NUM] = 3; //通知模型重新训练
+
+    pthread_mutex_unlock(&mutex);
+
+
+
+}
 
 
