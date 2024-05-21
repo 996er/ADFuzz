@@ -394,8 +394,6 @@ void restart_train(){
 
     pthread_mutex_unlock(&mutex);
 
-    restart_flag = 0;           //开启过了，参数归零
-
     re_collect_flag = 0;        //打开收集
 
     success_infer_num++;      //开启模型训练次数统计
@@ -414,7 +412,7 @@ void re_collect(){
 
     pthread_mutex_unlock(&mutex);
 
-
+    restart_flag = 0 ;
 
 }
 

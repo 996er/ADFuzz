@@ -45,6 +45,11 @@ testPath2 = root+'test/2/'   #abnormal
 
 testPath1 = root+'test/1/'
 
+SHM_SIZE = 2
+SHM_ID = 123456789
+SHM_DATA_ID = 12345671
+SHM_DATA_SIZE = 4096
+SHM_DATA_NUM = 1
 
 def train(addr,mutex,shmdata):
 
@@ -74,8 +79,9 @@ def train(addr,mutex,shmdata):
 
 
         model.validate_batch_no_shm(addr,mutex,shmdata)
+        
 
-        wait_fuzzer(opt)
+        wait_fuzzer(opt,addr)
 
 
 
@@ -102,7 +108,7 @@ def delete_files_in_folder(folder_path):
         if os.path.isfile(file_path):
             os.remove(file_path)
 
-def wait_fuzzer(opt):
+def wait_fuzzer(opt,addr):
 
     #再次训练时，清空训练集和测试集
 
@@ -195,11 +201,7 @@ def copy2file():
 
 if __name__ == '__main__':
 
-    SHM_SIZE = 2
-    SHM_ID = 123456789
-    SHM_DATA_ID = 12345671
-    SHM_DATA_SIZE = 4096
-    SHM_DATA_NUM = 1
+
 
     try:
         rt = CDLL('librt.so')
