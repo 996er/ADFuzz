@@ -30,6 +30,7 @@ re_collect_flag             = 0 ;
 
 u64 infer_run        		= 0 ,
 infer_no_run                = 0 ,
+success_time                = 0 ,
 succ_infer                  = 0 ;
 
 
@@ -416,4 +417,12 @@ void re_collect(){
 
 }
 
+int is_retrain(u64 min_wo_finds,u64 is_train_time){
+    /*restart mode to train*/
 
+    if (is_train_time > 120 && min_wo_finds > 60 ){
+        return 1 ;
+    }
+
+    return 0;
+}

@@ -215,7 +215,8 @@ EXP_ST u64 total_crashes,             /* Total number of crashes          */
            blocks_eff_select,         /* Blocks selected as fuzzable      */
            cycles_train_finds_begin,
            cycles_train_finds_end,
-           cycles_train_finds_gap;
+           cycles_train_finds_gap,
+           min_wo_finds;
 
 static u32 subseq_tmouts;             /* Number of timeouts in a row      */
 
@@ -794,6 +795,7 @@ restart_flag                       ;
 
 extern u64 infer_run               ,
 infer_no_run                       ,
+success_time                       ,
 succ_infer                         ;
 extern s32 val_pid                 ,                /* PID of the inference           */
 rcv_pid                            ,
@@ -4199,6 +4201,8 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
 
             success_flag =1;
+
+            success_time = get_cur_time();
          
             
           } 
@@ -5224,7 +5228,7 @@ static void show_stats(void) {
 
   } else {
 
-    u64 min_wo_finds = (cur_ms - last_path_time) / 1000 / 60;
+    min_wo_finds = (cur_ms - last_path_time) / 1000 / 60;
 
     /* First queue cycle: don't stop now! */
     if (queue_cycle == 1 || min_wo_finds < 15) strcpy(tmp, cMGN); else
@@ -5237,31 +5241,6 @@ static void show_stats(void) {
 
     /* Default: cautiously OK to stop? */
     else strcpy(tmp, cLBL);
-
-
-    /*restart mode to train*/
-    cycles_train_finds_gap = (cur_ms - cycles_train_finds_begin) / 1000 / 60;
-    
-    if ( min_wo_finds > 60 ){ //距离上次发现新路径过去一小时
-
-      //距离上次训练过去90分钟，如果还没发现新路径，距离上次发现新路径过去了150分钟
-      if (!restart_flag && success_flag && cycles_train_finds_gap > 90 ){ 
-
-        cycles_train_finds_begin = cur_ms;
-
-        restart_flag = 1 ;      //重新训练标志，控制变异器不走推理
-        
-        success_flag = 0;       //训练完成时标志
-
-        train_flag++;       //训练重新开始
-
-        train_num    = 0;
-
-        restart_train();        //用来通知AI模型
-
-
-      }  
-    }
 
   }
 
@@ -7294,6 +7273,31 @@ skip_extras:
 
 havoc_stage:
 
+  if (success_flag) {
+
+    u64 cur_ms ;
+    cur_ms = get_cur_time();
+    u64 is_train_time = (success_time - cur_ms) / 1000 / 60;
+
+    //2h train time and last new path time above 1h
+    if (is_retrain(min_wo_finds,is_train_time)){
+
+      restart_train();
+
+      restart_flag = 1; //restart train model
+
+      success_flag = 0;       
+
+      train_flag    ++;       
+
+      train_num    = 0;
+    }
+
+
+  }
+
+  
+
   stage_cur_byte = -1;
 
   /* The havoc stage mutation code is also invoked when splicing files; if the
@@ -7791,6 +7795,9 @@ havoc_stage:
     }
 
 /******************************inference phase***********************************************/
+
+
+
     // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
     if (DL_mode && success_flag && !restart_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
 

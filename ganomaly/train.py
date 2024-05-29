@@ -113,28 +113,29 @@ def wait_fuzzer(opt,addr):
     #再次训练时，清空训练集和测试集
 
     # 判断文件夹是否为空
-    if is_folder_empty(trainPath):
+    if not is_folder_empty(trainPath):
         # 删除文件夹下的文件
         delete_files_in_folder(trainPath)
     # 判断文件夹是否为空
-    if is_folder_empty(testPath2):
+    if not is_folder_empty(testPath2):
         # 删除文件夹下的文件
         delete_files_in_folder(testPath2)
     # 判断文件夹是否为空
-    if is_folder_empty(testPath1):
+    if not is_folder_empty(testPath1):
         # 删除文件夹下的文件
         delete_files_in_folder(testPath1)
     # 判断文件夹是否为空
-    if is_folder_empty(collectfile):
+    if not is_folder_empty(collectfile):
         # 删除文件夹下的文件
         delete_files_in_folder(collectfile)
 
 
     #删除domain.txt确保第二次训练成功
     infoDir = os.path.join(opt.outf, opt.name)
-    if is_folder_empty(infoDir):
+    if not is_folder_empty(infoDir):
         file_name = os.path.join(infoDir, 'domain.txt')
-        os.remove(file_name)
+        if os.path.exists(file_name):
+            os.remove(file_name)
 
     while True: 
         if addr[SHM_DATA_NUM] == 3: #再次收集训练集完成
