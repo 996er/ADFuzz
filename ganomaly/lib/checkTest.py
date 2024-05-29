@@ -162,7 +162,7 @@ def loadTestData(opt):
     dataloader = {x: torch.utils.data.DataLoader(dataset=dataset[x],
                                                  batch_size=opt.batchsize,
                                                  shuffle=shuffle[x],
-                                                 num_workers=8,   #先试试0
+                                                 num_workers=1,   #先试试0
                                                  drop_last=drop_last_batch[x],
                                                  )
                   for x in splits}

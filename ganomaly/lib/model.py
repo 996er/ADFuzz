@@ -466,7 +466,7 @@ class BaseModel():
                             temp_data = Image.fromarray(temp_data)
 
                       
-                            temp_data = self.transform(temp_data).unsqueeze(0)
+                            temp_data = self.transform(temp_data).unsqueeze(0).to(self.device)
                             # templedata.append(temp_data)
                             # ten=torch.tensor([0])
                             # templedata.append(ten)
