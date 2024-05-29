@@ -278,25 +278,95 @@
 # im=Image.fromarray(data)
 # str="/home/yu/图片/2.jpg"
 # im.save(str,quality=100)
+# import os
+
+# root="/home/yu/公共的/FoRTE-FuzzBench/cjson/out_dir_AD1/train/1"
+# filenames=os.listdir(root)
+
+# names=[]
+
+# for name in filenames:
+#     fileName=name.split(',')[-1]  #hash值
+#     names.append(fileName)
+
+# fredict={}
+# for x in names:
+#     fredict[x]=fredict.get(x,0)+1
+
+# # print(fredict)
+
+# fd=open("/home/yu/图片/dict.txt","w")
+# for i,k in enumerate(fredict):
+#     if int(fredict[k]) > 10:
+#         fd.write(str(k)+","+str(fredict[k])+"\n")
+# fd.close()
+
 import os
 
-root="/home/yu/公共的/FoRTE-FuzzBench/cjson/out_dir_AD1/train/1"
-filenames=os.listdir(root)
 
-names=[]
+root='/home/ADFuzz/aflnet/tutorials/lightftp/out_dir/'
 
-for name in filenames:
-    fileName=name.split(',')[-1]  #hash值
-    names.append(fileName)
+collectfile = root+'collection/1/'
 
-fredict={}
-for x in names:
-    fredict[x]=fredict.get(x,0)+1
+trainPath = root+'train/1/'  #normal
 
-# print(fredict)
+testPath2 = root+'test/2/'   #abnormal
 
-fd=open("/home/yu/图片/dict.txt","w")
-for i,k in enumerate(fredict):
-    if int(fredict[k]) > 10:
-        fd.write(str(k)+","+str(fredict[k])+"\n")
-fd.close()
+testPath1 = root+'test/1/'
+
+def is_folder_empty(folder_path):
+    # 检查文件夹是否存在
+    if not os.path.exists(folder_path):
+        return False
+
+    # 检查文件夹是否为空
+    if len(os.listdir(folder_path)) == 0:
+        return True
+    else:
+        return False
+
+def delete_files_in_folder(folder_path):
+    # 检查文件夹是否存在
+    if not os.path.exists(folder_path):
+        return
+
+    # 删除文件夹下的所有文件
+    for filename in os.listdir(folder_path):
+        file_path = os.path.join(folder_path, filename)
+        if os.path.isfile(file_path):
+            os.remove(file_path)
+
+def wait_fuzzer():
+
+    #再次训练时，清空训练集和测试集
+
+    # 判断文件夹是否为空
+    if not is_folder_empty(trainPath):
+        print("trainpath not none ")
+        # 删除文件夹下的文件
+        # delete_files_in_folder(trainPath)
+    # 判断文件夹是否为空
+    if not is_folder_empty(testPath2):
+        print("testPath2 not none ")
+        # 删除文件夹下的文件
+        # delete_files_in_folder(testPath2)
+    # 判断文件夹是否为空
+    if not is_folder_empty(testPath1):
+        print("testPath1 not none ")
+        # 删除文件夹下的文件
+        # delete_files_in_folder(testPath1)
+    # 判断文件夹是否为空
+    if not is_folder_empty(collectfile):
+        print("collectfile not none ")
+        # 删除文件夹下的文件
+        # delete_files_in_folder(collectfile)
+
+
+    #删除domain.txt确保第二次训练成功
+    infoDir = "/home/ADFuzz/aflnet/tutorials/lightftp/output/ganomaly/testMain"
+    if is_folder_empty(infoDir):
+        file_name = os.path.join(infoDir, 'domain.txt')
+        os.remove(file_name)
+
+
+wait_fuzzer()

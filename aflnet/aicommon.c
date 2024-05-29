@@ -30,6 +30,7 @@ re_collect_flag             = 0 ;
 
 u64 infer_run        		= 0 ,
 infer_no_run                = 0 ,
+success_time                = 0 ,
 succ_infer                  = 0 ;
 
 
@@ -394,8 +395,6 @@ void restart_train(){
 
     pthread_mutex_unlock(&mutex);
 
-    restart_flag = 0;           //开启过了，参数归零
-
     re_collect_flag = 0;        //打开收集
 
     success_infer_num++;      //开启模型训练次数统计
@@ -414,8 +413,16 @@ void re_collect(){
 
     pthread_mutex_unlock(&mutex);
 
-
+    restart_flag = 0 ;
 
 }
 
+int is_retrain(u64 min_wo_finds,u64 is_train_time){
+    /*restart mode to train*/
 
+    if (is_train_time > 120 && min_wo_finds > 60 ){
+        return 1 ;
+    }
+
+    return 0;
+}
