@@ -15,6 +15,8 @@ TRAIN GANOMALY
 
 ##
 # LIBRARIES
+# import matplotlib
+# matplotlib.use('Agg')
 import time
 import signal
 import os
