@@ -7277,7 +7277,7 @@ havoc_stage:
 
     u64 cur_ms ;
     cur_ms = get_cur_time();
-    u64 is_train_time = (success_time - cur_ms) / 1000 / 60;
+    u64 is_train_time = ((cur_ms - success_time) / 1000 / 60 ) ;
 
     //2h train time and last new path time above 1h
     if (is_retrain(min_wo_finds,is_train_time)){
