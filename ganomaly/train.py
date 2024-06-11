@@ -37,16 +37,6 @@ import signal
 
 mutex = threading.Lock()
 
-root='/home/ADFuzz/aflnet/tutorials/lightftp/out_dir/'
-
-collectfile = root+'collection/1/'
-
-trainPath = root+'train/1/'  #normal
-
-testPath2 = root+'test/2/'   #abnormal
-
-testPath1 = root+'test/1/'
-
 SHM_SIZE = 2
 SHM_ID = 123456789
 SHM_DATA_ID = 12345671
@@ -64,7 +54,7 @@ def train(addr,mutex,shmdata):
 
     while True:
 
-        copy2file()
+        copy2file(opt)
 
         # LOAD DATA
         dataloader = loadTestData(opt)
@@ -112,6 +102,16 @@ def delete_files_in_folder(folder_path):
 
 def wait_fuzzer(opt,addr):
 
+    root=opt.dataroot
+
+    collectfile = root+'collection/1/'
+
+    trainPath = root+'train/1/'  #normal
+
+    testPath2 = root+'test/2/'   #abnormal
+
+    testPath1 = root+'test/1/'
+
     #再次训练时，清空训练集和测试集
 
     # 判断文件夹是否为空
@@ -145,7 +145,17 @@ def wait_fuzzer(opt,addr):
 
 
 
-def copy2file():
+def copy2file(opt):
+
+    root=opt.dataroot
+
+    collectfile = root+'collection/1/'
+
+    trainPath = root+'train/1/'  #normal
+
+    testPath2 = root+'test/2/'   #abnormal
+
+    testPath1 = root+'test/1/'
 
 
     fileNames=os.listdir(collectfile)

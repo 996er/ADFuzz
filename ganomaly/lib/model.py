@@ -215,7 +215,7 @@ class BaseModel():
         # Load the weights of netg and netd.
         if self.opt.load_weights:
             # path = "./output/{}/{}/train/weights/netG.pth".format(self.name.lower(), self.opt.dataset)
-            path = "/home/ADFuzz/aflnet/tutorials/lightftp/out_dir/ganomaly/testMain/train/weights/netG.pth"
+            path = opt.dataroot + "/out_dir/ganomaly/testMain/train/weights/netG.pth"
             pretrained_dict = torch.load(path)['state_dict']
 
             try:

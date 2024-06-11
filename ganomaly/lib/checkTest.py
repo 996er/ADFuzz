@@ -129,7 +129,7 @@ def loadData(opt):
 
 def loadTestData(opt):
     # dataroot = '/home/yu/公共的/FoRTE-FuzzBench/{}/out_dir/'.format('libjpeg')
-    dataroot = '/home/ADFuzz/aflnet/tutorials/lightftp/out_dir'
+    dataroot = opt.dataroot
 
     # splits = ['train', 'test', 'val']
     # drop_last_batch = {'train': True, 'test': False, 'val': False}
