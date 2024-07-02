@@ -4183,6 +4183,25 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
           if (state_aware_mode) save_state_aware_to_train_file();
 
+          else{
+
+          #ifndef SIMPLE_FILES
+
+          fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
+
+          #else
+
+          fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
+
+          #endif /* ^!SIMPLE_FILES */
+          fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
+          if (fd < 0) PFATAL("Unable to create '%s'", fn);
+          ck_write(fd, mem, len, fn);
+          close(fd);
+          ck_free(fn);
+
+          }
+
 
           train_num++;
           return 0;
