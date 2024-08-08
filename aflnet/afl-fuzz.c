@@ -4187,11 +4187,11 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
           #ifndef SIMPLE_FILES
 
-          fn = alloc_printf("%s/train/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
+          fn = alloc_printf("%s/collection/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
 
           #else
 
-          fn = alloc_printf("%s/train/1/id_%06u", out_dir, queued_paths);
+          fn = alloc_printf("%s/collection/1/id_%06u", out_dir, queued_paths);
 
           #endif /* ^!SIMPLE_FILES */
           fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
