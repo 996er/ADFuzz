@@ -186,7 +186,8 @@ def copy2file(opt):
 
         if v > list(sorted_dict.values())[0] : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
             trainFile[k]=v
-        elif v < list(sorted_dict.values())[0] :     #反之作为低频测试集
+        # elif v < list(sorted_dict.values())[0] :     #反之作为低频测试集
+        else:
             testFile[k]=v
 
 
