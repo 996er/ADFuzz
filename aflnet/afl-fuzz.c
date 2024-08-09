@@ -4167,7 +4167,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
   if (fault == crash_mode) {
 
-    // cur_hash = hash32(trace_bits, MAP_SIZE, HASH_CONST); //当前种子的路径的hash值
+    cur_hash = hash32(trace_bits, MAP_SIZE, HASH_CONST); //当前种子的路径的hash值
 
 
 
