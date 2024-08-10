@@ -4187,7 +4187,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
           #ifndef SIMPLE_FILES
 
-          fn = alloc_printf("%s/collection/1/id:%06u,%s,%d", out_dir, train_num, describe_op(hnb), cur_hash);
+          fn = alloc_printf("%s/collection/1/id:%06u,%s,%u", out_dir, train_num, describe_op(hnb), cur_hash);
 
           #else
 
