@@ -4245,8 +4245,8 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
 #ifndef SIMPLE_FILES
 
-    fn = alloc_printf("%s/queue/id:%06u,%s,%d", out_dir, queued_paths,
-                      describe_op(hnb),succ_infer);
+    fn = alloc_printf("%s/queue/id:%06u,%s,%u", out_dir, queued_paths,
+                      describe_op(hnb),cur_hash);
 
 #else
 
