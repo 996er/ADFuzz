@@ -190,14 +190,20 @@ def copy2file(opt):
         else:
             testFile[k]=v
 
+    key_num=0 # save testfile numbers
 
+    if len(testFile) > len(trainFile):
+        key_num = len(trainFile)
+    else:
+        key_num = len(testFile)
+        
 
     count = 0
     for name in fileNames:
         fileName = name.split(',')[-1]
         if fileName in trainFile:
 
-            if count < len(testFile):
+            if count < key_num:
                 shutil.move(collectfile + name, testPath1 + name)
                 count=count+1
             else:
