@@ -407,6 +407,7 @@ u8 protocol_selected = 0;
 u8 terminate_child = 0;
 u8 corpus_read_or_sync = 0;
 u8 state_aware_mode = 0;
+u8 state_aware_train_mode = 0; 
 u8 region_level_mutation = 0;
 u8 state_selection_algo = ROUND_ROBIN, seed_selection_algo = RANDOM_SELECTION;
 u8 false_negative_reduction = 0;
@@ -4181,7 +4182,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
         if (train_num < TRAIN_DATASET_NUM && stage_name == "havoc" ) {
 
-          if (state_aware_mode) save_state_aware_to_train_file();
+          if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
 
           else{
 
@@ -9294,7 +9295,7 @@ int main(int argc, char** argv) {
   gettimeofday(&tv, &tz);
   srandom(tv.tv_sec ^ tv.tv_usec ^ getpid());
 
-  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:L:S:M:x:QN:D:W:w:e:P:KEq:s:RFc:l:")) > 0)
+  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:L:S:M:x:QN:D:W:w:e:P:KEgq:s:RFc:l:")) > 0)
 
     switch (opt) {
 
@@ -9573,6 +9574,11 @@ int main(int argc, char** argv) {
       case 'E':
         if (state_aware_mode) FATAL("Multiple -E options not supported");
         state_aware_mode = 1;
+        break;
+      
+      case 'g':
+        if (state_aware_train_mode) FATAL("Multiple -E options not supported");
+        state_aware_train_mode = 1;
         break;
 
       case 'q': /* state selection option */
