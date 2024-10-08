@@ -7836,6 +7836,7 @@ havoc_stage:
           if(*info_bits){ //推理成功，认为该种子应该执行
 
             infer_run++;
+            succ_infer = 1;
             goto infer_run; //执行
 
           }
