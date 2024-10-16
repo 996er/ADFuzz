@@ -741,7 +741,8 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
               /* If we have any favored, non-fuzzed new arrivals in the queue,
                  possibly skip to them at the expense of already-fuzzed or non-favored
                  cases. */
-              if (((was_fuzzed_map[target_state_index][result->index] == 1) || !result->favored) && UR(100) < SKIP_TO_NEW_PROB) continue;
+              //skip already-fuzzed and non-favored and fail-infer
+              if (((was_fuzzed_map[target_state_index][result->index] == 1) || !result->favored || !result->has_infer ) && UR(100) < SKIP_TO_NEW_PROB) continue;
 
               /* Otherwise, this seed is selected */
               break;
@@ -750,8 +751,10 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
                  The odds of skipping stuff are higher for already-fuzzed inputs and
                  lower for never-fuzzed entries. */
               if (queue_cycle > 1 && (was_fuzzed_map[target_state_index][result->index] == 0)) {
+                //nerver-fuzzed
                 if (UR(100) < SKIP_NFAV_NEW_PROB) continue;
               } else {
+                //already-fuzzed
                 if (UR(100) < SKIP_NFAV_OLD_PROB) continue;
               }
 
@@ -759,6 +762,7 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
               break;
             }
           }
+
         } else {
           //Do Round-robin if seeds_count of the selected state is small
           result = state->seeds[state->selected_seed_index];
@@ -4163,7 +4167,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
   u8  hnb;
   //s32 fd;
   u8  keeping = 0, res;
-
+  u32 train_data_num = 0;
   s32 fd;
 
   if (fault == crash_mode) {
@@ -4177,10 +4181,12 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
     if (!(hnb = has_new_bits(virgin_bits))) {
 
-      if (DL_mode){//DL模式下,训练未完成的状态下才能够进行AI引导
+      if (DL_mode){//DL模式下,训练完成的状态下才能够进行AI引导
+
+        train_data_num = TRAIN_DATASET_NUM + train_flag * TRAIN_DATASET_NUM * 0.5;
 
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
-        if (train_num < TRAIN_DATASET_NUM && stage_name == "havoc" ) {
+        if (train_num < train_data_num && stage_name == "havoc" ) {
 
           if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
 
@@ -4214,7 +4220,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
             
         //收集完种子进行训练
         //种子数量达到阈值，训练完成标志为0，才能进行训练，训练标志为1则退出模型训练
-        if (train_num == TRAIN_DATASET_NUM && success_flag == 0 ) {
+        if (train_num == train_data_num && success_flag == 0 ) {
 
           //训练成功后，设置训练完成标志，以免每次都进来模型训练
           if (train_model() == 1){
@@ -4244,10 +4250,28 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
       return 0;
     }
 
+    if (hnb == 2) {
+
+      if (DL_mode) {
+
+        // queue_top->exec_cksum = cur_hash;
+
+        if (succ_infer) {
+            queue_top->has_infer ++;  //预测正确
+            succ_infer = 0;
+        }
+        else
+            queue_top->has_infer = -1 ;
+      }
+
+      queue_top->has_new_cov = 1;
+      queued_with_cov++;
+    }
+
 #ifndef SIMPLE_FILES
 
-    fn = alloc_printf("%s/queue/id:%06u,%s,%u", out_dir, queued_paths,
-                      describe_op(hnb),cur_hash);
+    fn = alloc_printf("%s/queue/id:%06u,%s,%d,%u", out_dir, queued_paths,
+                      describe_op(hnb),queue_top->has_infer,cur_hash);
 
 #else
 
@@ -4267,22 +4291,27 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     save_kl_messages_to_file(kl_messages, fn_replay, 1, messages_sent);
     ck_free(fn_replay);
 
-    if (hnb == 2) {
-      queue_top->has_new_cov = 1;
-      queued_with_cov++;
-    }
+    // if (hnb == 2) {
+
+    //   if (DL_mode) {
+
+    //     // queue_top->exec_cksum = cur_hash;
+
+    //     if (succ_infer) {
+    //         queue_top->has_infer ++;  //预测正确
+    //         succ_infer = 0;
+    //     }
+    //     else
+    //         queue_top->has_infer = -1 ;
+    //   }
+
+    //   queue_top->has_new_cov = 1;
+    //   queued_with_cov++;
+    // }
 
 
     //-----------------------------------------
-    if (DL_mode) {
 
-        // queue_top->exec_cksum = cur_hash;
-
-        if (succ_infer) {
-            queue_top->has_infer = 1;  //预测正确
-            succ_infer = 0;
-        }
-    }
     // else{
     //     queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
     // }
@@ -5920,8 +5949,8 @@ static u32 calculate_score(struct queue_entry* q) {
   }
 
   //给与预测正确的种子更多分数
-  if (q->has_infer){
-      perf_score *= 2;
+  if (q->has_infer > 0 ){
+      perf_score *= 2 * q->has_infer;
   }
 
   /* Final adjustment based on input depth, under the assumption that fuzzing
@@ -7845,7 +7874,10 @@ havoc_stage:
             infer_no_run++;
             total_execs++;
 
-            goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
+            if (UR(100) < 80)  // 80% skip
+              goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
+
+            else goto infer_run;
 
           }
 

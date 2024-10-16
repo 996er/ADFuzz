@@ -128,7 +128,7 @@
 
 #define SKIP_TO_NEW_PROB    99 /* ...when there are new, pending favorites */
 #define SKIP_NFAV_OLD_PROB  95 /* ...no new favs, cur entry already fuzzed */
-#define SKIP_NFAV_NEW_PROB  75 /* ...no new favs, cur entry not fuzzed yet */
+#define SKIP_NFAV_NEW_PROB  20 /* ...no new favs, cur entry not fuzzed yet */
 
 /* Splicing cycle count: */
 
