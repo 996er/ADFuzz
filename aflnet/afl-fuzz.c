@@ -4252,23 +4252,27 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
       return 0;
     }
 
+
+
     if (hnb == 2) {
 
-      if (DL_mode) {
 
-        // queue_top->exec_cksum = cur_hash;
+      // queue_top->exec_cksum = cur_hash;
 
-        if (succ_infer) {
-            queue_top->has_infer ++;  //预测正确
-            succ_infer = 0;
-        }
-        else
-            queue_top->has_infer = -1 ;
+      if (succ_infer) {
+          queue_top->has_infer ++;  //预测正确 +cov 2
       }
 
       queue_top->has_new_cov = 1;
       queued_with_cov++;
+
     }
+
+
+    if (succ_infer) {
+      queue_top->has_infer ++;  //预测正确 1
+      succ_infer = 0;
+    } 
 
 #ifndef SIMPLE_FILES
 
@@ -5952,7 +5956,7 @@ static u32 calculate_score(struct queue_entry* q) {
 
   //给与预测正确的种子更多分数
   if (q->has_infer > 0 ){
-      perf_score *= 2 * q->has_infer;
+      perf_score *= 2 ;
   }
 
   /* Final adjustment based on input depth, under the assumption that fuzzing
