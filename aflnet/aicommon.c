@@ -419,8 +419,9 @@ void re_collect(){
 
 int is_retrain(u64 min_wo_finds,u64 is_train_time){
     /*restart mode to train*/
-
-    if (is_train_time > 120 && min_wo_finds > 60 ){
+    //last new path time should minus train time and its result is higher than 2h 
+    // for enough inference time
+    if (min_wo_finds - is_train_time > 120 ){
         return 1 ;
     }
 
