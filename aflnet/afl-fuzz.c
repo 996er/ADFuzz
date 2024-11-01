@@ -4277,7 +4277,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 #ifndef SIMPLE_FILES
 
     fn = alloc_printf("%s/queue/id:%06u,%s,%d,%u", out_dir, queued_paths,
-                      describe_op(hnb),queue_top->has_infer,cur_hash);
+                      describe_op(hnb),train_flag,cur_hash);
 
 #else
 
@@ -5956,7 +5956,7 @@ static u32 calculate_score(struct queue_entry* q) {
 
   //给与预测正确的种子更多分数
   if (q->has_infer > 0 ){
-      perf_score *= 2 ;
+      perf_score =perf_score * 2 + train_flag * 50 ;
   }
 
   /* Final adjustment based on input depth, under the assumption that fuzzing
