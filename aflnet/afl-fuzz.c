@@ -4259,9 +4259,6 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
       // queue_top->exec_cksum = cur_hash;
 
-      if (succ_infer) {
-          queue_top->has_infer ++;  //预测正确 +cov 2
-      }
 
       queue_top->has_new_cov = 1;
       queued_with_cov++;
@@ -4270,14 +4267,14 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
 
     if (succ_infer) {
-      queue_top->has_infer ++;  //预测正确 1
+      queue_top->has_infer = train_flag;  //预测正确 1
       succ_infer = 0;
     } 
 
 #ifndef SIMPLE_FILES
 
     fn = alloc_printf("%s/queue/id:%06u,%s,%d,%u", out_dir, queued_paths,
-                      describe_op(hnb),train_flag,cur_hash);
+                      describe_op(hnb),queue_top->has_infer,cur_hash);
 
 #else
 
@@ -7880,10 +7877,12 @@ havoc_stage:
             infer_no_run++;
             total_execs++;
 
-            if (UR(100) < 80)  // 80% skip
-              goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
+            // if (UR(100) < 80)  // 80% skip
+            //   goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
 
-            else goto infer_run;
+            // else goto infer_run;
+
+            goto infer_run;
 
           }
 
