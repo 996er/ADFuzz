@@ -7877,12 +7877,12 @@ havoc_stage:
             infer_no_run++;
             total_execs++;
 
-            // if (UR(100) < 80)  // 80% skip
-            //   goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
+            if (UR(100) < 80)  // 80% skip
+              goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
 
-            // else goto infer_run;
+            else goto infer_run;
 
-            goto infer_run;
+            // goto infer_run;
 
           }
 
