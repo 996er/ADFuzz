@@ -190,29 +190,29 @@ def copy2file(opt):
         else:
             testFile[k]=v
 
-    key_num=0 # save testfile numbers
-
-    if len(testFile) > len(trainFile):
-        key_num = len(trainFile)
-    else:
-        key_num = len(testFile)
         
 
     count = 0
+
     for name in fileNames:
+
         fileName = name.split(',')[-1]
+
         if fileName in trainFile:
 
-            if count < key_num:
-                shutil.move(collectfile + name, testPath1 + name)
-                count=count+1
-            else:
-                shutil.move(collectfile + name, trainPath + name)
-            #不应该只取一个类别的十个，应该每个类别的取一些，这样更丰富
-        
+            if count < opt.test_num:
 
+                shutil.move(collectfile + name, testPath1 + name)
+
+                count=count+1
+
+            else:
+
+                shutil.move(collectfile + name, trainPath + name)
+                #不应该只取一个类别的十个，应该每个类别的取一些，这样更丰富
 
         elif fileName in testFile:
+
             shutil.move(collectfile + name, testPath2 + name)  #异常路径
 
 
