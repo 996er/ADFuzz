@@ -184,7 +184,7 @@ def copy2file(opt):
 
     for k,v in sorted_dict.items():
 
-        if v > list(sorted_dict.values())[0] : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
+        if v > opt.train_num : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
             trainFile[k]=v
         # elif v < list(sorted_dict.values())[0] :     #反之作为低频测试集
         else:
@@ -259,6 +259,7 @@ if __name__ == '__main__':
             shmdata.append(temp_addr)
 
 
-
+    # addr=0
+    # shmdata=0
     train(addr,mutex,shmdata)
 
