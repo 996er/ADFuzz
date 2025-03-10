@@ -67,7 +67,7 @@ class Options():
         self.parser.add_argument('--w_adv', type=float, default=1, help='Adversarial loss weight')
         self.parser.add_argument('--w_con', type=float, default=50, help='Reconstruction loss weight')
         self.parser.add_argument('--w_enc', type=float, default=1, help='Encoder loss weight.')
-        self.parser.add_argument('--train_num', type=str, default='500', help='train num and test num.')
+        self.parser.add_argument('--train_num', type=int, default='500', help='train num and test num.')
         self.isTrain = True
         self.opt = None
 
