@@ -786,7 +786,7 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
 
 #include "aicommon.h"
 
-
+static double max_exec;
 extern int *info_bits              ;                /* SHM with info bitmap  */
 extern u8 *info_data_bit[]         ;                /* SHM with info bitmap  */
 extern u32 TRAIN_DATASET_NUM       ;
@@ -4546,7 +4546,7 @@ static void find_timeout(void) {
 
 /* Update stats file for unattended monitoring. */
 
-static void write_stats_file(double bitmap_cvg, double stability, double eps, double max_eps) {
+static void write_stats_file(double bitmap_cvg, double stability, double eps) {
 
   static double last_bcvg, last_stab, last_eps;
   static struct rusage usage;
@@ -4581,7 +4581,7 @@ static void write_stats_file(double bitmap_cvg, double stability, double eps, do
   fprintf(f, "infer_run_num     : %llu\n"
              "infer_norun_num   : %llu\n"
              "restart_model_num : %llu\n"
-             "max_execs_per_sec : %llu\n"
+             "max_execs_per_sec : %0.02f\n"
 
              "start_time        : %llu\n"
              "last_update       : %llu\n"
@@ -4615,7 +4615,7 @@ static void write_stats_file(double bitmap_cvg, double stability, double eps, do
              infer_run,
              infer_no_run,
              train_flag,
-             max_eps,
+             max_exec,
              start_time / 1000, get_cur_time() / 1000, getpid(),
              queue_cycle ? (queue_cycle - 1) : 0, total_execs, eps,
              queued_paths, queued_favored, queued_discovered, queued_imported,
@@ -5139,7 +5139,6 @@ static void show_stats(void) {
 
   static u64 last_stats_ms, last_plot_ms, last_ms, last_execs;
   static double avg_exec;
-  static double max_exec = 0;
   double t_byte_ratio, stab_ratio;
 
   u64 cur_ms;
@@ -5183,29 +5182,29 @@ static void show_stats(void) {
   last_ms = cur_ms;
   last_execs = total_execs;
 
-  if (avg_exec > max_exec) max_exec = avg_exec;
-
+  
   /* Tell the callers when to contact us (as measured in execs). */
-
+  
   stats_update_freq = avg_exec / (UI_TARGET_HZ * 10);
   if (!stats_update_freq) stats_update_freq = 1;
-
+  
   /* Do some bitmap stats. */
-
+  
   t_bytes = count_non_255_bytes(virgin_bits);
   t_byte_ratio = ((double)t_bytes * 100) / MAP_SIZE;
-
+  
   if (t_bytes)
-    stab_ratio = 100 - ((double)var_byte_count) * 100 / t_bytes;
+  stab_ratio = 100 - ((double)var_byte_count) * 100 / t_bytes;
   else
-    stab_ratio = 100;
-
+  stab_ratio = 100;
+  
   /* Roughly every minute, update fuzzer stats and save auto tokens. */
+  if (avg_exec > max_exec) max_exec = avg_exec;
 
   if (cur_ms - last_stats_ms > STATS_UPDATE_SEC * 1000) {
 
     last_stats_ms = cur_ms;
-    write_stats_file(t_byte_ratio, stab_ratio, avg_exec, max_exec);
+    write_stats_file(t_byte_ratio, stab_ratio, avg_exec);
     save_auto();
     write_bitmap();
 
@@ -9777,7 +9776,7 @@ int main(int argc, char** argv) {
 
   seek_to = find_start_position();
 
-  write_stats_file(0, 0, 0, 0);
+  write_stats_file(0, 0, 0);
   save_auto();
 
   if (stop_soon) goto stop_fuzzing;
@@ -9925,7 +9924,7 @@ int main(int argc, char** argv) {
   }
 
   write_bitmap();
-  write_stats_file(0, 0, 0, 0);
+  write_stats_file(0, 0, 0);
   save_auto();
 
 stop_fuzzing:
