@@ -172,27 +172,45 @@ def copy2file(opt):
     fileDict=dict((i, names.count(i)) for i in names) 
 
     #对结果进行排序
-    sorted_dict = {k: v for k, v in sorted(fileDict.items(), key=lambda item: item[1])} 
+    sorted_dict = sorted(fileDict.items(), key=lambda x: (-x[1], x[0]))
     
     #排序完，应该选择状态次数较多（高频）的种子作为训练数据，低频种子作为测试数据进行验证
     # keys=fileDict.keys()
-    
+
+    total = sum(fileDict.values())
+    threshold = opt.threshold * total
+
     trainFile = {} #存放训练集
     testFile  = {} #存放测试集
     # testFile1 = {} #存放测试集2
 
 
-    for k,v in sorted_dict.items():
+    #此处v的值应该设置一个算法，而不是定死的。
 
-        if v > opt.train_num : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
-            trainFile[k]=v
-        # elif v < list(sorted_dict.values())[0] :     #反之作为低频测试集
+    cum_sum = 0
+
+    for k,v in sorted_dict:
+
+        if cum_sum < threshold:
+
+            trainFile[k] = v
+            
+            cum_sum += v
+        
         else:
-            testFile[k]=v
+        
+            testFile[k] = v
+
+    temp = sum(testFile.values())
+
+    if opt.test_num > temp :
+
+        opt.test_num = temp
 
         
 
-    count = 0
+    train_count = 0
+    test_count = 0
 
     for name in fileNames:
 
@@ -200,11 +218,11 @@ def copy2file(opt):
 
         if fileName in trainFile:
 
-            if count < opt.test_num:
+            if train_count < opt.test_num:
 
                 shutil.move(collectfile + name, testPath1 + name)
 
-                count=count+1
+                train_count = train_count+1
 
             else:
 
@@ -213,7 +231,11 @@ def copy2file(opt):
 
         elif fileName in testFile:
 
-            shutil.move(collectfile + name, testPath2 + name)  #异常路径
+            if test_count < opt.test_num:
+
+                test_count = test_count+1
+
+                shutil.move(collectfile + name, testPath2 + name)  #异常路径
 
 
 
