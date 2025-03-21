@@ -187,7 +187,7 @@ def copy2file(opt):
 
     #此处v的值应该设置一个算法，而不是定死的。
 
-    cum_sum = 0
+    cum_sum = 0.0
 
     for k,v in sorted_dict:
 
