@@ -9,6 +9,7 @@
 #include "config.h"
 #include "debug.h"
 #include "aflnet.h"
+#include "alloc-inl.h"
 
 #include <sys/file.h>
 #include <sys/ipc.h>

@@ -214,7 +214,16 @@ void parse_config(){
 	int lines = 0;
 	struct ConfigInfo *info = NULL;
     char* temp;
-    if(loadFile_ConfigFile("/home/ADFuzz/aflnet/config.ini", &fileData, &lines)){
+    char* config_path;
+    char* afl_path = getenv("AFL_PATH");
+    if (afl_path == NULL) {
+        PFATAL("AFL_PATH not set");
+    }
+    config_path = alloc_printf("%s/config.ini", afl_path);
+    if (config_path == NULL) {
+        PFATAL("Failed to allocate memory for config path");
+    }
+    if(loadFile_ConfigFile(config_path, &fileData, &lines)){
         PFATAL("Cant open config.ini");
     }
     parseFile_ConfigFile(fileData, lines, &info);
