@@ -90,9 +90,9 @@ if __name__ == '__main__':
 
     trainPath = root+'train/1/'  #normal
 
-    testPath2 = root+'test_debug/2/'   #abnormal
+    testPath2 = root+'test/2/'   #abnormal
 
-    testPath1 = root+'test_debug/1/'   #normal
+    testPath1 = root+'test/1/'   #normal
 
     fileNames=os.listdir(collectfile)
 
@@ -110,6 +110,10 @@ if __name__ == '__main__':
     
     #排序完，应该选择状态次数较多（高频）的种子作为训练数据，低频种子作为测试数据进行验证
     # keys=fileDict.keys()
+    # print(sorted_dict)
+    # print(len(sorted_dict))
+
+    ######
     
     trainFile = {} #存放训练集
     testFile  = {} #存放测试集
@@ -118,23 +122,25 @@ if __name__ == '__main__':
 
     for k,v in sorted_dict.items():
 
-        if v > 10 : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
+        if v > 299 : #选择频率为多少作为训练集 如果阈值的值是定死的，很容易出bug，有可能所有的路径都大于阈值
             trainFile[k]=v
 
-        elif v < 10 :       #频率低于某值反之作为低频测试集
+        elif v < 299 :       #频率低于某值反之作为低频测试集
             testFile[k]=v
 
     # for name in trainFile.keys():
     #     shutil.copy(collectfile + name, testPath1 + name) #正常路径
 
-    count = 0
+    n_count = 0
+    a_count = 0
     for name in fileNames:
         fileName = name.split(',')[-1]
         if fileName in trainFile:
 
-            if count < len(testFile):
+            # if count < len(testFile):
+            if n_count < 200:
                 shutil.copy(collectfile + name, testPath1 + name)
-                count=count+1
+                n_count = n_count +1
             else:
                 shutil.copy(collectfile + name, trainPath + name)
             #不应该只取一个类别的十个，应该每个类别的取一些，这样更丰富
@@ -142,7 +148,17 @@ if __name__ == '__main__':
 
 
         elif fileName in testFile:
-            shutil.copy(collectfile + name, testPath2 + name)  #异常路径
+            if a_count < 200:
+                shutil.copy(collectfile + name, testPath2 + name)
+                a_count = a_count +1  #异常路径
 
     
 
+
+    trainFile = {k: v for k, v in sorted(trainFile.items(), key=lambda item: item[1])} 
+    testFile = {k: v for k, v in sorted(testFile.items(), key=lambda item: item[1])} 
+    print('trainFile:',trainFile)
+    print('testFile:',testFile)
+
+
+    ######
