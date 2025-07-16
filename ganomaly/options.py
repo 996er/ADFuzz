@@ -67,8 +67,9 @@ class Options():
         self.parser.add_argument('--w_adv', type=float, default=1, help='Adversarial loss weight')
         self.parser.add_argument('--w_con', type=float, default=50, help='Reconstruction loss weight')
         self.parser.add_argument('--w_enc', type=float, default=1, help='Encoder loss weight.')
-        self.parser.add_argument('--threshold', type=float, default='0.8', help='long-term data threshold.')
+        self.parser.add_argument('--threshold', type=float, default='0.7', help='long-term data threshold.')
         self.parser.add_argument('--test_num', type=int, default='200', help='test num.')
+        self.parser.add_argument('--save_dir', default='', help='save_dir.')
         self.isTrain = True
         self.opt = None
 
