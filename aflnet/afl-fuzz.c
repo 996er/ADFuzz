@@ -4169,7 +4169,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
   u8  hnb;
   //s32 fd;
   u8  keeping = 0, res;
-  u32 train_data_num = 0;
+  // u32 train_data_num = 0;
   s32 fd;
 
   if (fault == crash_mode) {
@@ -4188,7 +4188,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
         // train_data_num = TRAIN_DATASET_NUM + train_flag * TRAIN_DATASET_NUM * 0.5;
 
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
-        if (train_num < train_data_num && len > 4096 ) {
+        if (train_num < TRAIN_DATASET_NUM && len > 4096 ) {
 
 
           if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
@@ -4223,7 +4223,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
             
         //收集完种子进行训练
         //种子数量达到阈值，训练完成标志为0，才能进行训练，训练标志为1则退出模型训练
-        if (train_num == train_data_num && success_flag == 0 ) {
+        if (train_num == TRAIN_DATASET_NUM && success_flag == 0 ) {
 
           //训练成功后，设置训练完成标志，以免每次都进来模型训练
           if (train_model() == 1){
