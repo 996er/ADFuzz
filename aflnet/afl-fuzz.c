@@ -4188,7 +4188,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
         train_data_num = TRAIN_DATASET_NUM + train_flag * TRAIN_DATASET_NUM * 0.5;
 
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
-        if (train_num < train_data_num && len > 1024 ) {
+        if (train_num < train_data_num && len > 4096 ) {
 
 
           if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
