@@ -50,6 +50,7 @@ class Visualizer():
         with open(self.log_name, "a") as log_file:
             now = time.strftime("%c")
             log_file.write('================ Training Loss (%s) ================\n' % now)
+            log_file.close()
 
     ##
     @staticmethod
@@ -133,6 +134,7 @@ class Visualizer():
         print(message)
         with open(self.log_name, "a") as log_file:
             log_file.write('%s\n' % message)
+            log_file.close()
 
     ##
     def print_current_performance(self, performance, best):
@@ -150,6 +152,7 @@ class Visualizer():
         print(message)
         with open(self.log_name, "a") as log_file:
             log_file.write('%s\n' % message)
+            log_file.close()
 
     def display_current_images(self, reals, fakes, fixed):
         """ Display current images.
@@ -181,3 +184,16 @@ class Visualizer():
         vutils.save_image(reals, '%s/reals.png' % self.img_dir, normalize=True)
         vutils.save_image(fakes, '%s/fakes.png' % self.img_dir, normalize=True)
         vutils.save_image(fixed, '%s/fixed_fakes_%03d.png' %(self.img_dir, epoch+1), normalize=True)
+
+
+    def train_over_time(self):
+        
+        self.log_name = os.path.join(self.opt.outf, self.opt.name, 'loss_log.txt')
+
+        with open(self.log_name, "a") as log_file:
+
+            now = time.strftime("%c")
+
+            log_file.write('================ Training over time (%s) ================\n' % now)
+
+            log_file.close()

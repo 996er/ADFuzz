@@ -222,6 +222,9 @@ class BaseModel():
                 self.netg.load_state_dict(pretrained_dict)
             except IOError:
                 raise IOError("netG weights not found")
+
+        self.visualizer.train_over_time()
+        
         ###############
 
         # with torch.no_grad():
