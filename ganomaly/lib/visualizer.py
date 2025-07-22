@@ -48,7 +48,8 @@ class Visualizer():
         # Log file.
         self.log_name = os.path.join(opt.outf, opt.name, 'loss_log.txt')
         with open(self.log_name, "a") as log_file:
-            now = time.strftime("%c")
+            now = time.time()
+            #now = now.strftime("%c")
             log_file.write('================ Training Loss (%s) ================\n' % now)
             log_file.close()
 
@@ -192,7 +193,9 @@ class Visualizer():
 
         with open(self.log_name, "a") as log_file:
 
-            now = time.strftime("%c")
+            now = time.time()
+            
+            # now = time.strftime("%c")
 
             log_file.write('================ Training over time (%s) ================\n' % now)
 

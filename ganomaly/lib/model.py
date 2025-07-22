@@ -339,7 +339,7 @@ class BaseModel():
 
             # auc, eer = roc(self.gt_labels, self.an_scores)
             auc = evaluate(self.gt_labels, self.an_scores, metric=self.opt.metric)
-            performance = OrderedDict([('Avg Run Time (ms/batch)', self.times), (self.opt.metric, auc)])
+            performance = OrderedDict([('Avg Run Time (ms/batch)', self.times), ('time',time.time()),(self.opt.metric, auc)])
 
             if self.opt.display_id > 0 and self.opt.phase == 'test':
                 counter_ratio = float(epoch_iter) / len(self.dataloader['test'].dataset)

@@ -7863,7 +7863,7 @@ havoc_stage:
 
 
     // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
-    if (DL_mode && success_flag && !restart_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
+    if (DL_mode && success_flag && !restart_flag && temp_len < SHM_DATA_SIZE && temp_len > 1024) {//DL_mode 并且训练完成，准备推理
 
       splice_msg(out_buf,temp_len);  //拼接消息链
 
