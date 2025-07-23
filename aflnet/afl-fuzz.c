@@ -4250,6 +4250,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
 
       if (crash_mode) total_crashes++;
+      succ_infer = 0;
       return 0;
     }
 
@@ -4267,10 +4268,9 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     }
 
 
-    if (succ_infer) {
-      queue_top->has_infer = train_flag;  //预测正确 1
-      succ_infer = 0;
-    } 
+    if (succ_infer) queue_top->has_infer = train_flag;  //预测正确 1
+    
+    succ_infer = 0;
 
 #ifndef SIMPLE_FILES
 
