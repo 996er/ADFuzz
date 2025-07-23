@@ -25,7 +25,7 @@
 #define SHM_DATA_NUM 1
 
 #define SHM_INFO_SIZE SHM_DATA_NUM +1   //缓冲区推理结果大小，多一位用来同步
-#define SHM_DATA_SIZE 4096   //缓冲区存放数据的大小
+#define SHM_DATA_SIZE 65536   //缓冲区存放数据的大小
 
 #define SHM_INFO_ID 123456789
 #define SHM_INFO_DATA_ID 12345671

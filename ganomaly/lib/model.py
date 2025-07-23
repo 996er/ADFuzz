@@ -25,7 +25,7 @@ import copy
 
 
 
-SHM_DATA_SIZE = 4096
+SHM_DATA_SIZE = 65536
 SHM_DATA_NUM = 1
 
 

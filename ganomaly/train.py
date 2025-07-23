@@ -40,7 +40,7 @@ mutex = threading.Lock()
 SHM_SIZE = 2
 SHM_ID = 123456789
 SHM_DATA_ID = 12345671
-SHM_DATA_SIZE = 4096
+SHM_DATA_SIZE = 65536
 SHM_DATA_NUM = 1
 
 def train(addr,mutex,shmdata):
