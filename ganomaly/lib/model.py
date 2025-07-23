@@ -463,7 +463,8 @@ class BaseModel():
                             # test=shmdata[i].contents
                             templedata = []
                             temp_data = np.frombuffer(string_at(shmdata[i], SHM_DATA_SIZE), dtype='uint8')
-                            temp_data=temp_data.reshape(64,64) #1024=32*32   4096=64*64
+                            data_shape = math.ceil(math.sqrt(SHM_DATA_SIZE))
+                            temp_data.resize(data_shape,data_shape) #1024=32*32   4096=64*64
 
                        
                             temp_data = Image.fromarray(temp_data)
