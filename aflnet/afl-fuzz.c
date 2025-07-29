@@ -216,7 +216,9 @@ EXP_ST u64 total_crashes,             /* Total number of crashes          */
            cycles_train_finds_begin,
            cycles_train_finds_end,
            cycles_train_finds_gap,
-           min_wo_finds;
+           min_wo_finds,
+
+           start_collect_time;
 
 static u32 subseq_tmouts;             /* Number of timeouts in a row      */
 
@@ -790,6 +792,7 @@ static double max_exec;
 extern int *info_bits              ;                /* SHM with info bitmap  */
 extern u8 *info_data_bit[]         ;                /* SHM with info bitmap  */
 extern u32 TRAIN_DATASET_NUM       ;
+extern u32 TRAIN_START_TIME        ;
 extern u8 train_flag               ;   
 extern u8 DL_mode                  ;
 extern u32 infer_flag              ,
@@ -4183,12 +4186,12 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
     if (!(hnb = has_new_bits(virgin_bits))) {
 
-      if (DL_mode){//DL模式下,训练完成的状态下才能够进行AI引导
+      if (DL_mode && start_collect_time > TRAIN_START_TIME){//DL模式下,训练完成的状态下才能够进行AI引导
 
         // train_data_num = TRAIN_DATASET_NUM + train_flag * TRAIN_DATASET_NUM * 0.5;
 
         //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
-        if (train_num < TRAIN_DATASET_NUM && len > 4096 ) {
+        if (train_num < TRAIN_DATASET_NUM && len > 1024 ) {
 
 
           if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
@@ -4270,8 +4273,6 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
 
     if (succ_infer) queue_top->has_infer = train_flag;  //预测正确 1
     
-    succ_infer = 0;
-
 #ifndef SIMPLE_FILES
 
     fn = alloc_printf("%s/queue/id:%06u,%s,%d,%u", out_dir, queued_paths,
@@ -4336,7 +4337,7 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     if (fd < 0) PFATAL("Unable to create '%s'", fn);
     ck_write(fd, mem, len, fn);
     close(fd);*/
-
+    succ_infer = 0;
     keeping = 1;
 
   }
@@ -5149,6 +5150,8 @@ static void show_stats(void) {
   u8  tmp[256];
 
   cur_ms = get_cur_time();
+
+  start_collect_time = ((cur_ms - start_time) / 1000 / 60 ) ;
 
   /* If not enough time has passed since last UI update, bail out. */
 
@@ -9763,6 +9766,7 @@ int main(int argc, char** argv) {
 
   check_binary(argv[optind]);
 
+  start_collect_time = 0;
   start_time = get_cur_time();
 
   cycles_train_finds_begin = start_time;

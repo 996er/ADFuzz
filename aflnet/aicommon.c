@@ -14,6 +14,7 @@ u8 *info_data_bit[SHM_DATA_NUM];                /* SHM with info bitmap  */
 
 
 u32 TRAIN_DATASET_NUM       = 0 ;
+u32 TRAIN_START_TIME        = 0 ;
 u8 train_flag               = 0 ;   
 
 u8 DL_mode           		= 0 ;
@@ -237,6 +238,9 @@ void parse_config(){
     //解析训练数据集数量
     temp = getInfo_ConfigFile("train numbers",info,lines);
     TRAIN_DATASET_NUM = atoi(temp);
+
+    temp = getInfo_ConfigFile("train start time",info,lines);
+    TRAIN_START_TIME = atoi(temp);
 
 }
 
