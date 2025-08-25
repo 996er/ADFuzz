@@ -2280,7 +2280,8 @@ unsigned int* extract_response_codes_http(unsigned char* buf, unsigned int buf_s
 
 unsigned int* extract_response_codes_nop(unsigned char* buf, unsigned int buf_size, unsigned int* state_count_ref)
 {
-  unsigned int* state_sequence = (unsigned int *)ck_realloc(state_sequence, 3 * sizeof(unsigned int));
+  unsigned int *state_sequence = NULL;
+  state_sequence = (unsigned int *)ck_realloc(state_sequence, 3 * sizeof(unsigned int));
   state_sequence[0] = 0;
   state_sequence[1] = 1;
   state_sequence[2] = 0;
