@@ -9613,7 +9613,10 @@ int main(int argc, char** argv) {
         }else if (!strcmp(optarg, "NTP")) {
           extract_requests = &extract_requests_NTP;
           extract_response_codes = &extract_response_codes_NTP;
-        }else if (!strcmp(optarg, "nop")) {
+        }else if (!strcmp(optarg, "NOP")) {
+          extract_requests = &extract_requests_nop;
+          extract_response_codes = &extract_response_codes_nop;
+        }else if (!strcmp(optarg, "SMB")) {
           extract_requests = &extract_requests_nop;
           extract_response_codes = &extract_response_codes_nop;
         }else if (!strcmp(optarg, "SNMP")) {

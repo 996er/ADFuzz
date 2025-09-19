@@ -2324,19 +2324,24 @@ unsigned int* extract_response_codes_smb(unsigned char* buf, unsigned int buf_si
 
   state_count++;
   state_sequence = (unsigned int *)ck_realloc(state_sequence, state_count * sizeof(unsigned int));
+
   state_sequence[state_count - 1] = 0;
+  while (byte_count < buf_size) {
+    memcpy(&mem[mem_count], buf + byte_count++, 1);
+    char temp[1];
+    memcpy(temp, &mem, 1);
+    unsigned int message_code = (unsigned int) atoi(temp);
 
-  memcpy(&mem[mem_count], buf + byte_count++, 1);
-  char temp[1];
-  memcpy(temp, &mem, 1);
-  unsigned int message_code = (unsigned int) atoi(temp);
+    if (message_code == 0) break;
 
 
-  state_count++;
-  state_sequence = (unsigned int *)ck_realloc(state_sequence, state_count * sizeof(unsigned int));
-  state_sequence[state_count - 1] = message_code;
-  mem_count = 0;
+    state_count++;
+    state_sequence = (unsigned int *)ck_realloc(state_sequence, state_count * sizeof(unsigned int));
+    state_sequence[state_count - 1] = message_code;
+    mem_count = 0;
 
+  }
+  
   if (mem) ck_free(mem);
   *state_count_ref = state_count;
   return state_sequence;
