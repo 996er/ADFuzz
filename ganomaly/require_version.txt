@@ -36,7 +36,6 @@ packaging==24.0
 pillow==10.3.0
 pycparser==2.19
 pycrypto==2.6.1
-PyGObject==3.26.1
 pyOpenSSL==19.0.0
 pyparsing==2.4.0
 PySocks==1.7.0
