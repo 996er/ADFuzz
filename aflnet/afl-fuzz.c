@@ -596,7 +596,6 @@ u8* choose_source_region(u32 *out_len) {
 /* Update #fuzzs visiting a specific state */
 void update_fuzzs() {
   unsigned int i, discard;
-  unsigned int *state_sequence = (*extract_response_codes)(response_buf, response_buf_size, &state_count);
 
   //A hash set is used so that the #paths is not updated more than once for one specific state
   khash_t(hs32) *khs_state_ids;
