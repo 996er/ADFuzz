@@ -101,7 +101,7 @@
 // extern u8 *info_data_bit[];
 // extern u8 train_flag;
 // extern u32 TRAIN_DATASET_NUM;
-
+u8 skip_ratio = 100;
 
 
 
@@ -7919,6 +7919,10 @@ havoc_stage:
 /******************************inference phase***********************************************/
 
     else{
+
+      if (UR(100) < skip_ratio )  // 80% skip
+        goto skip_run;
+
       infer_run: //推理成功阶段与执行阶段无异
 
       if (common_fuzz_stuff(argv, out_buf, temp_len))
@@ -9352,7 +9356,7 @@ int main(int argc, char** argv) {
   gettimeofday(&tv, &tz);
   srandom(tv.tv_sec ^ tv.tv_usec ^ getpid());
 
-  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:S:M:x:QN:D:W:w:e:P:KELgq:s:RFc:l:b:h:")) > 0)
+  while ((opt = getopt(argc, argv, "+i:o:f:m:t:T:dnCB:S:M:x:QN:D:W:w:e:P:KELgq:s:r:RFc:l:b:h:")) > 0)
 
     switch (opt) {
 
@@ -9653,6 +9657,10 @@ int main(int argc, char** argv) {
 
       case 's': /* seed selection option */
         if (sscanf(optarg, "%hhu", &seed_selection_algo) < 1 || optarg[0] == '-') FATAL("Bad syntax used for -s");
+        break;
+
+      case 'r': /* seed selection option */
+        if (sscanf(optarg, "%hhu", &skip_ratio) < 1 || optarg[0] == '-') FATAL("Bad syntax used for -r");
         break;
       
       case 'b': /* feedback type */
