@@ -155,7 +155,7 @@ class BaseModel():
             self.total_steps += self.opt.batchsize
             epoch_iter += self.opt.batchsize
 
-            self.set_input(data.to(device))
+            self.set_input(data)
             # self.optimize()
             self.optimize_params()
 
