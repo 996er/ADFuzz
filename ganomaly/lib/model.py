@@ -494,7 +494,7 @@ class BaseModel():
                         for i in range(SHM_DATA_NUM):
 
 
-                            if scores[i] > 0.7 :
+                            if scores[i] > 0.5 :
                                 addr[i] = 1
 
                             else:
