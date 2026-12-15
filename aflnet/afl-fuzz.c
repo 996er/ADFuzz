@@ -787,154 +787,11 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
   return result;
 }
 
-/***********************************DL MODE*****************************************/
+/***********************************DPDNET v2*****************************************/
 
 #include "aicommon.h"
 
 static double max_exec;
-extern int *info_bits              ;                /* SHM with info bitmap  */
-extern u8 *info_data_bit[]         ;                /* SHM with info bitmap  */
-extern u32 TRAIN_DATASET_NUM       ;
-extern u32 TRAIN_START_TIME        ;
-extern u8 train_flag               ;   
-extern u8 DL_mode                  ;
-extern u32 infer_flag              ,
-success_infer_num                  ,
-success_flag                       ,          /* the flag of the success          */
-last_new_path                      ,
-train_num                          ,
-cur_hash                           ,
-restart_flag                       ;
-
-extern u64 infer_run               ,
-infer_no_run                       ,
-success_time                       ,
-succ_infer                         ;
-extern s32 val_pid                 ,                /* PID of the inference           */
-rcv_pid                            ,
-train_pid                          ;   
-
-
-
-void save_state_aware_to_train_file(){
-
-  unsigned int state_count;
-
-  if (!response_buf_size || !response_bytes) return;
-
-  unsigned int *state_sequence = (*extract_response_codes)(response_buf, response_buf_size, &state_count);
-
-  u8 *temp_str = state_sequence_to_string(state_sequence, state_count);
-  u8 *fname = alloc_printf("%s/collection/1/id:%06u,%s", out_dir, train_num,temp_str);
-  save_kl_messages_to_file(kl_messages, fname, 1, messages_sent);
-  ck_free(temp_str);
-  ck_free(fname);
-
-}
-
-void splice_msg(u8* out_buf, u32 len){
-  u32 region_count = 0;
-  region_t *regions = (*extract_requests)(out_buf, len, &region_count);
-  if (!region_count) PFATAL("AFLNet Region count cannot be Zero");
-
-  // update kl_messages linked list
-  u32 i;
-  kliter_t(lms) *prev_last_message, *cur_last_message;
-  prev_last_message = get_last_message(kl_messages);
-
-  // limit the #messages based on max_seed_region_count to reduce overhead
-  for (i = 0; i < region_count; i++) {
-  u32 len;
-  //Identify region size
-  if (i == max_seed_region_count) {
-      len = regions[region_count - 1].end_byte - regions[i].start_byte + 1;
-  } else {
-      len = regions[i].end_byte - regions[i].start_byte + 1;
-  }
-
-  //Create a new message
-  message_t *m = (message_t *) ck_alloc(sizeof(message_t));
-  m->mdata = (char *) ck_alloc(len);
-  m->msize = len;
-  if (m->mdata == NULL) PFATAL("Unable to allocate memory region to store new message");
-  memcpy(m->mdata, &out_buf[regions[i].start_byte], len);
-
-  //Insert the message to the linked list
-  *kl_pushp(lms, kl_messages) = m;
-
-  //Update M2_next in case it points to the tail (M3 is empty)
-  //because the tail in klist is updated once a new entry is pushed into it
-  //in fact, the old tail storage is used to store the newly added entry and a new tail is created
-  if (M2_next->next == kl_end(kl_messages)) {
-      M2_next = kl_end(kl_messages);
-  }
-
-  if (i == max_seed_region_count) break;
-  }
-  ck_free(regions);
-
-  cur_last_message = get_last_message(kl_messages);
-
-  // update the linked list with the new M2 & free the previous M2
-
-  //detach the head of previous M2 from the list
-  kliter_t(lms) *old_M2_start;
-  if (M2_prev == NULL) {
-  old_M2_start = kl_begin(kl_messages);
-  kl_begin(kl_messages) = kl_next(prev_last_message);
-  kl_next(cur_last_message) = M2_next;
-  kl_next(prev_last_message) = kl_end(kl_messages);
-  } else {
-  old_M2_start = kl_next(M2_prev);
-  kl_next(M2_prev) = kl_next(prev_last_message);
-  kl_next(cur_last_message) = M2_next;
-  kl_next(prev_last_message) = kl_end(kl_messages);
-  }
-
-  // free the previous M2
-  kliter_t(lms) *cur_it, *next_it;
-  cur_it = old_M2_start;
-  next_it = kl_next(cur_it);
-  do {
-  ck_free(kl_val(cur_it)->mdata);
-  ck_free(kl_val(cur_it));
-  kmp_free(lms, kl_messages->mp, cur_it);
-  --kl_messages->size;
-
-  cur_it = next_it;
-  next_it = kl_next(next_it);
-  } while(cur_it != M2_next);
-
-}
-
-void save_kl_messages_to_shm(klist_t(lms) *kl_messages)
-{
-  u8 *mem = NULL;
-  u32 len = 0, message_size = 0;
-  kliter_t(lms) *it;
-
-  //Iterate through all messages in the linked list
-  for (it = kl_begin(kl_messages); it != kl_end(kl_messages); it = kl_next(it)) {
-    message_size = kl_val(it)->msize;
-
-    mem = (u8 *)ck_realloc(mem, len + message_size);
-
-    //Save packet content
-    memcpy(&mem[len], kl_val(it)->mdata, message_size);
-    len = len + message_size;
-    
-
-  }
-
-  //将拼接好的message存入共享内存
-  if (len > SHM_DATA_SIZE) len = SHM_DATA_SIZE ;
-  memcpy(info_data_bit[0],mem,len);
-
-
-  //Free the temporary buffer
-  ck_free(mem);
-
-}
 
 /***********************************DL MODE*****************************************/
 
@@ -951,6 +808,7 @@ void update_state_aware_variables(struct queue_entry *q, u8 dry_run)
 
 
   if (is_state_sequence_interesting(state_sequence, state_count)) {
+    dpdnet_state_events++;
     //Save the current kl_messages to a file which can be used to replay the newly discovered paths on the ipsm
     u8 *temp_str = state_sequence_to_string(state_sequence, state_count);
     u8 *fname = alloc_printf("%s/replayable-new-ipsm-paths/id:%s:%s", out_dir, temp_str, dry_run ? basename(q->fname) : "new");
@@ -4181,73 +4039,6 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
        future fuzzing, etc. */
 
     if (!(hnb = has_new_bits(virgin_bits))) {
-
-      if (DL_mode && start_collect_time > TRAIN_START_TIME){//DL模式下,训练完成的状态下才能够进行AI引导
-
-        // train_data_num = TRAIN_DATASET_NUM + train_flag * TRAIN_DATASET_NUM * 0.5;
-
-        //收集种子为训练集，收集成功才能进入下一步训练，并且不再收集，等待收集信号
-        if (train_num < TRAIN_DATASET_NUM && len > 1024 ) {
-
-
-          if (state_aware_mode && state_aware_train_mode) save_state_aware_to_train_file();
-
-          else{
-
-          #ifndef SIMPLE_FILES
-
-          fn = alloc_printf("%s/collection/1/id:%06u,%s,%u", out_dir, train_num, describe_op(hnb), cur_hash);
-
-          #else
-
-          fn = alloc_printf("%s/collection/1/id_%06u", out_dir, queued_paths);
-
-          #endif /* ^!SIMPLE_FILES */
-          fd = open(fn, O_WRONLY | O_CREAT | O_EXCL, 0600);
-          if (fd < 0) PFATAL("Unable to create '%s'", fn);
-          ck_write(fd, mem, len, fn);
-          close(fd);
-          ck_free(fn);
-
-          }
-
-
-          train_num++;
-          return 0;
-
-
-        }
-
-        // success_flag = 1 ;  //test
-            
-        //收集完种子进行训练
-        //种子数量达到阈值，训练完成标志为0，才能进行训练，训练标志为1则退出模型训练
-        if (train_num == TRAIN_DATASET_NUM && success_flag == 0 ) {
-
-          //训练成功后，设置训练完成标志，以免每次都进来模型训练
-          if (train_model() == 1){
-
-
-            success_flag =1;
-
-            success_time = get_cur_time();
-         
-            
-          } 
-
-          else if (train_model() == -1) PFATAL("Failed to fork train");
-
-        }
-
-
-
-
-      //训练完成，不再进行训练
-      }
-
-
-
-
       if (crash_mode) total_crashes++;
       succ_infer = 0;
       return 0;
@@ -4578,6 +4369,8 @@ static void write_stats_file(double bitmap_cvg, double stability, double eps) {
 
   fprintf(f, "infer_run_num     : %llu\n"
              "infer_norun_num   : %llu\n"
+             "dpdnet_probe_num  : %llu\n"
+             "dpdnet_ipc_us     : %llu\n"
              "restart_model_num : %llu\n"
              "max_execs_per_sec : %0.02f\n"
 
@@ -4612,7 +4405,9 @@ static void write_stats_file(double bitmap_cvg, double stability, double eps) {
              "slowest_exec_ms   : %llu\n",
              infer_run,
              infer_no_run,
-             train_flag,
+             dpdnet_probe_count,
+             dpdnet_infer_ipc_us_total,
+             (unsigned long long)train_flag,
              max_exec,
              start_time / 1000, get_cur_time() / 1000, getpid(),
              queue_cycle ? (queue_cycle - 1) : 0, total_execs, eps,
@@ -5559,7 +5354,7 @@ static void show_stats(void) {
   }
 
   SAYF(bV bSTOP "        trim : " cRST "%-37s" " !%d %d %s  %s  %s!" bSTG bVR bH20 bH2 bH2 bRB "\n"
-       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,restart_flag,train_flag,DI(success_infer_num),DI(infer_run),DI(infer_no_run));
+       bLB bH30 bH20 bH2 bH bRB bSTOP cRST RESET_G1, tmp,(int)dpdnet_random50_mode,(int)train_flag,DI(dpdnet_probe_count),DI(infer_run),DI(infer_no_run));
 
 
   /* Provide some CPU utilization stats. */
@@ -5758,7 +5553,7 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
 
   /* AFLNet update kl_messages linked list */
 
-  if (!success_flag){
+  {
 
     // parse the out_buf into messages
     u32 region_count = 0;
@@ -5837,7 +5632,34 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
   }
   /* End of AFLNet code */
 
+  u32 dpdnet_dec = DPDNET_DEC_RUN;
+  u32 dpdnet_sc = 0;
+  if (DL_mode) {
+    if (dpdnet_random50_mode) {
+      if (UR(100) < 50) {
+        infer_no_run++;
+        return 0;
+      }
+      infer_run++;
+    } else {
+      u64 t_inf0 = get_cur_time_us();
+      dpdnet_serialize_messages(kl_messages);
+      dpdnet_dec = dpdnet_score_candidate(&dpdnet_sc);
+      u64 t_inf1 = get_cur_time_us();
+      dpdnet_infer_ipc_us_total += (t_inf1 - t_inf0);
+      if (dpdnet_dec == DPDNET_DEC_SKIP) {
+        infer_no_run++;
+        return 0;
+      }
+      infer_run++;
+      if (dpdnet_dec == DPDNET_DEC_PROBE) dpdnet_probe_count++;
+      succ_infer = 1;
+    }
+  }
+
+  u64 dpdnet_exec_t0 = get_cur_time_us();
   fault = run_target(argv, exec_tmout);
+  u64 dpdnet_exec_us = get_cur_time_us() - dpdnet_exec_t0;
 
   //Update fuzz count, no matter whether the generated test is interesting or not
   if (state_aware_mode) update_fuzzs();
@@ -5866,7 +5688,19 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
 
   /* This handles FAULT_ERROR for us: */
 
-  queued_discovered += save_if_interesting(argv, out_buf, len, fault);
+  u32 dpdnet_prev_q = queued_paths;
+  u64 dpdnet_prev_st = dpdnet_state_events;
+  u8 dpdnet_saved = save_if_interesting(argv, out_buf, len, fault);
+  queued_discovered += dpdnet_saved;
+  if (DL_mode && !dpdnet_random50_mode) {
+    u32 dpdnet_new_cov = (queued_paths > dpdnet_prev_q) ? 1 : 0;
+    u32 dpdnet_new_st  = (dpdnet_state_events > dpdnet_prev_st) ? 1 : 0;
+    u32 dpdnet_ph = hash32(trace_bits, MAP_SIZE, HASH_CONST);
+    dpdnet_send_feedback(dpdnet_ph, dpdnet_new_cov, dpdnet_new_st,
+                         dpdnet_exec_us,
+                         (dpdnet_dec == DPDNET_DEC_PROBE) ? 1 : 0,
+                         dpdnet_sc, (u32)fault);
+  }
 
   if (!(stage_cur % stats_update_freq) || stage_cur + 1 == stage_max)
     show_stats();
@@ -7341,28 +7175,6 @@ skip_extras:
 
 havoc_stage:
 
-  if (success_flag) {
-
-    u64 cur_ms ;
-    cur_ms = get_cur_time();
-    u64 is_train_time = ((cur_ms - success_time) / 1000 / 60 ) ;
-
- 
-    if (is_retrain(min_wo_finds,is_train_time)){
-
-      restart_train();
-
-      restart_flag = 1; //restart train model
-
-      success_flag = 0;       
-
-      train_flag    ++;       
-
-      train_num    = 0;
-    }
-
-
-  }
 
   
 
@@ -7862,92 +7674,20 @@ havoc_stage:
 
     }
 
-/******************************inference phase***********************************************/
+    if (common_fuzz_stuff(argv, out_buf, temp_len))
+      goto abandon_entry;
 
+    if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+    temp_len = len;
+    memcpy(out_buf, in_buf, len);
 
-
-    // memset(temp_out_buf_len, 0, SHM_DATA_NUM);
-    if (DL_mode && success_flag && !restart_flag && temp_len < SHM_DATA_SIZE) {//DL_mode 并且训练完成，准备推理
-
-      splice_msg(out_buf,temp_len);  //拼接消息链
-
-      memset(info_data_bit[0], 0, SHM_DATA_SIZE); //初始化共享内存
-
-      save_kl_messages_to_shm(kl_messages); //将消息链存入共享内存
-
-      //消息链已存入共享内存，肯定需要等待推理结果
-
-      while(1){    //所以等待推理结束再退出循环
-
-        if (infer()){   //判断推理结果
-
-          if(*info_bits){ //推理成功，认为该种子应该执行
-
-            infer_run++;
-            succ_infer = 1;
-            goto infer_run; //执行
-
-          }
-          else{   //推理认为该种子应该丢弃
-
-            infer_no_run++;
-            total_execs++;
-
-            goto skip_run; //丢弃
-
-            // if (UR(100) < 80)  // 80% skip
-            //   goto skip_run; //应该跳出循环继续变异，如果是直接进入abandon_entry阶段，fuzz_one就结束了
-
-            // else goto infer_run;
-
-            // goto infer_run;
-
-          }
-
-          
-
-        }
-        
-      
+    if (queued_paths != havoc_queued) {
+      if (perf_score <= HAVOC_MAX_MULT * 100) {
+        stage_max  *= 2;
+        perf_score *= 2;
       }
-
-
+      havoc_queued = queued_paths;
     }
-
-  
-
-/******************************inference phase***********************************************/
-
-    else{
-      infer_run: //推理成功阶段与执行阶段无异
-
-      if (common_fuzz_stuff(argv, out_buf, temp_len))
-        goto abandon_entry;
-
-      /* out_buf might have been mangled a bit, so let's restore it to its
-        original size and shape. */
-
-      skip_run:
-
-      if (temp_len < len) out_buf = ck_realloc(out_buf, len);
-      temp_len = len;
-      memcpy(out_buf, in_buf, len);
-
-      /* If we're finding new stuff, let's run for a bit longer, limits
-        permitting. */
-
-      if (queued_paths != havoc_queued) {
-
-        if (perf_score <= HAVOC_MAX_MULT * 100) {
-          stage_max  *= 2;
-          perf_score *= 2;
-        }
-
-        havoc_queued = queued_paths;
-
-      }
-    }
-
 
 /*************************************orig*********************************************/
 
@@ -9499,12 +9239,10 @@ int main(int argc, char** argv) {
         break;
 
       //-----------------------------------------
-      case 'L': /* deep learning mode */
+      case 'L': /* DPDNET adaptive execution admission mode */
 
           if (DL_mode) FATAL("Multiple -L options not supported");
           DL_mode = 1;
-          setup_info_shm();
-          parse_config();
           break;
       //-----------------------------------------      
 
@@ -9773,6 +9511,7 @@ int main(int argc, char** argv) {
   setup_ipsm();
   init_message_code_map();
   setup_dirs_fds();
+  if (DL_mode) dpdnet_init(out_dir);
   read_testcases();
   load_auto();
 
@@ -10072,6 +9811,7 @@ int main(int argc, char** argv) {
 
   write_bitmap();
   write_stats_file(0, 0, 0);
+  if (DL_mode) dpdnet_shutdown();
   save_auto();
 
 stop_fuzzing:
