@@ -495,6 +495,25 @@ void expand_was_fuzzed_map(u32 new_states, u32 new_qentries) {
   fuzzed_map_qentries += new_qentries;
 }
 
+/* Get unique state count, given a state sequence */
+u32 get_unique_state_count(unsigned int *state_sequence, unsigned int state_count) {
+  khash_t(hs32) *khs_state_ids;
+  khs_state_ids = kh_init(hs32);
+  unsigned int discard, state_id, i;
+  u32 result = 0;
+  for (i = 0; i < state_count; i++) {
+    state_id = state_sequence[i];
+    if (kh_get(hs32, khs_state_ids, state_id) != kh_end(khs_state_ids)) {
+      continue;
+    } else {
+      kh_put(hs32, khs_state_ids, state_id, &discard);
+      result++;
+    }
+  }
+  kh_destroy(hs32, khs_state_ids);
+  return result;
+}
+
 /* Store state coverage feedback into the right of the bitmap */
 void update_state_bitmap(){
 
@@ -748,8 +767,7 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
               /* If we have any favored, non-fuzzed new arrivals in the queue,
                  possibly skip to them at the expense of already-fuzzed or non-favored
                  cases. */
-              //skip already-fuzzed and non-favored and fail-infer
-              if (((was_fuzzed_map[target_state_index][result->index] == 1) || !result->favored || !result->has_infer ) && UR(100) < SKIP_TO_NEW_PROB) continue;
+              if (((was_fuzzed_map[target_state_index][result->index] == 1) || !result->favored) && UR(100) < SKIP_TO_NEW_PROB) continue;
 
               /* Otherwise, this seed is selected */
               break;
@@ -787,11 +805,22 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
   return result;
 }
 
-/***********************************DPDNET v2*****************************************/
+/***********************************DPDNET v4.6***************************************/
 
 #include "aicommon.h"
 
 static double max_exec;
+
+static inline u8 dpdnet_stage_code(void) {
+  if (!stage_short) return 0;
+  if (stage_short[0] == 'h') return 1; /* havoc */
+  if (stage_short[0] == 's') return 2; /* splice */
+  if (stage_short[0] == 'f') return 3; /* flip* */
+  if (stage_short[0] == 'a') return 4; /* arith* */
+  if (stage_short[0] == 'i') return 5; /* interest* */
+  if (stage_short[0] == 'e') return 6; /* ext_* */
+  return 7;
+}
 
 /***********************************DL MODE*****************************************/
 
@@ -806,9 +835,9 @@ void update_state_aware_variables(struct queue_entry *q, u8 dry_run)
 
   if (!response_buf_size || !response_bytes) return;
 
+  q->unique_state_count = get_unique_state_count(state_sequence, state_count);
 
   if (is_state_sequence_interesting(state_sequence, state_count)) {
-    dpdnet_state_events++;
     //Save the current kl_messages to a file which can be used to replay the newly discovered paths on the ipsm
     u8 *temp_str = state_sequence_to_string(state_sequence, state_count);
     u8 *fname = alloc_printf("%s/replayable-new-ipsm-paths/id:%s:%s", out_dir, temp_str, dry_run ? basename(q->fname) : "new");
@@ -895,6 +924,7 @@ void update_state_aware_variables(struct queue_entry *q, u8 dry_run)
 		    if (!edge) {
           //Add an edge to the graph
 			    edge = agedge(ipsm, from, to, "new_edge", TRUE);
+          dpdnet_state_events++;
           if (dry_run) agset(edge, "color", "blue");
           else agset(edge, "color", "red");
 		    }
@@ -1623,6 +1653,7 @@ static void add_to_queue(u8* fname, u32 len, u8 passed_det) {
   q->index        = queued_paths;
   q->generating_state_id = target_state_id;
   q->is_initial_seed = 0;
+  q->unique_state_count = 0;
 
   if (q->depth > max_depth) max_depth = q->depth;
 
@@ -2134,8 +2165,10 @@ static void update_bitmap_score(struct queue_entry* q) {
        if (top_rated[i]) {
 
 
-         /* Faster-executing or smaller test cases are favored. */
-         if (fav_factor > top_rated[i]->exec_us * top_rated[i]->len) continue;
+         /* AFLNet checks unique state count first, then speed x size factor */
+         if (q->unique_state_count < top_rated[i]->unique_state_count) continue;
+         if ((q->unique_state_count == top_rated[i]->unique_state_count) &&
+             (fav_factor > top_rated[i]->exec_us * top_rated[i]->len)) continue;
 
          /* Looks like we're going to win. Decrease ref count for the
             previous winner, discard its trace_bits[] if necessary. */
@@ -4038,32 +4071,19 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     /* Keep only if there are new bits in the map, add to queue for
        future fuzzing, etc. */
 
-    if (!(hnb = has_new_bits(virgin_bits))) {
+    hnb = has_new_bits(virgin_bits);
+    dpdnet_last_hnb = hnb;
+    if (!hnb) {
       if (crash_mode) total_crashes++;
-      succ_infer = 0;
       return 0;
     }
 
 
 
-    if (hnb == 2) {
-
-
-      // queue_top->exec_cksum = cur_hash;
-
-
-      queue_top->has_new_cov = 1;
-      queued_with_cov++;
-
-    }
-
-
-    if (succ_infer) queue_top->has_infer = train_flag;  //预测正确 1
-    
 #ifndef SIMPLE_FILES
 
-    fn = alloc_printf("%s/queue/id:%06u,%s,%d,%u", out_dir, queued_paths,
-                      describe_op(hnb),queue_top->has_infer,cur_hash);
+    fn = alloc_printf("%s/queue/id:%06u,%s", out_dir, queued_paths,
+                      describe_op(hnb));
 
 #else
 
@@ -4083,32 +4103,10 @@ static u8 save_if_interesting(char** argv, void* mem, u32 len, u8 fault) {
     save_kl_messages_to_file(kl_messages, fn_replay, 1, messages_sent);
     ck_free(fn_replay);
 
-    // if (hnb == 2) {
-
-    //   if (DL_mode) {
-
-    //     // queue_top->exec_cksum = cur_hash;
-
-    //     if (succ_infer) {
-    //         queue_top->has_infer ++;  //预测正确
-    //         succ_infer = 0;
-    //     }
-    //     else
-    //         queue_top->has_infer = -1 ;
-    //   }
-
-    //   queue_top->has_new_cov = 1;
-    //   queued_with_cov++;
-    // }
-
-
-    //-----------------------------------------
-
-    // else{
-    //     queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
-    // }
-
-    //-----------------------------------------
+    if (hnb == 2) {
+      queue_top->has_new_cov = 1;
+      queued_with_cov++;
+    }
 
     queue_top->exec_cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
 
@@ -4849,50 +4847,7 @@ static void maybe_delete_out_dir(void) {
   if (unlink(fn) && errno != ENOENT) goto dir_cleanup_failed;
   ck_free(fn);
 
-/***********************************************************/
 
-  fn = alloc_printf("%s/collection/1/", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/collection", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/train/1/", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/train", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/test/1/", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/test/2/", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/test", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/val/1/.cur_input", out_dir);
-  if (unlink(fn) && errno != ENOENT) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/val/1", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-  fn = alloc_printf("%s/val", out_dir);
-  if (delete_files(fn, CASE_PREFIX)) goto dir_cleanup_failed;
-  ck_free(fn);
-
-
-/***********************************************************/
 
 
   if (!in_place_resume) {
@@ -5538,6 +5493,48 @@ static void show_init_stats(void) {
    error conditions, returning 1 if it's time to bail out. This is
    a helper function for fuzz_one(). */
 
+
+/* Official AFL extras[]/a_extras[] low-noise epistemic OOD shield (zero protocol/character heuristics) */
+static u8 dpdnet_extra_trials[256][256];
+
+static int dpdnet_match_unseen_extra(const u8 *buf, u32 len, const u8 *base_buf, u32 base_len,
+                                     u32 state_id, u8 *out_st8, u8 *out_slot) {
+  if (!buf || len < 3u || (extras_cnt + a_extras_cnt) == 0u) return 0;
+  u32 scan_len = (len < 512u) ? len : 512u;
+  u32 bscan_len = (base_buf && base_len > 0u) ? ((base_len < 512u) ? base_len : 512u) : 0u;
+  u32 diff_cnt = 0u;
+  if (base_buf && base_len > 0u) {
+    u32 lim = (scan_len < bscan_len) ? scan_len : bscan_len;
+    for (u32 di = 0u; di < lim; di++) {
+      if (buf[di] != base_buf[di]) diff_cnt++;
+    }
+    diff_cnt += (len > base_len) ? (len - base_len) : (base_len - len);
+  }
+  u8 st8 = (u8)(((state_id ^ (state_id >> 8)) ^ (dpdnet_get_m1_len() * 131u)) & 0xFFu);
+  for (u32 ei = 0u; ei < extras_cnt && ei < 192u; ei++) {
+    u32 el = extras[ei].len;
+    if (el >= 3u && el <= scan_len && diff_cnt <= (el + 6u) && dpdnet_extra_trials[st8][ei] < 8u &&
+        memmem(buf, scan_len, extras[ei].data, el) != NULL &&
+        (!base_buf || bscan_len < el || memmem(base_buf, bscan_len, extras[ei].data, el) == NULL)) {
+      if (out_st8) *out_st8 = st8;
+      if (out_slot) *out_slot = (u8)ei;
+      return 1;
+    }
+  }
+  for (u32 ai = 0u; ai < a_extras_cnt && ai < 64u; ai++) {
+    u32 al = a_extras[ai].len;
+    u8 slot = (u8)(192u + ai);
+    if (al >= 3u && al <= scan_len && diff_cnt <= (al + 6u) && dpdnet_extra_trials[st8][slot] < 4u &&
+        memmem(buf, scan_len, a_extras[ai].data, al) != NULL &&
+        (!base_buf || bscan_len < al || memmem(base_buf, bscan_len, a_extras[ai].data, al) == NULL)) {
+      if (out_st8) *out_st8 = st8;
+      if (out_slot) *out_slot = slot;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
 
   u8 fault;
@@ -5547,6 +5544,57 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
     out_buf = post_handler(out_buf, &len);
     if (!out_buf || !len) return 0;
 
+  }
+
+  u32 dpdnet_dec = DPDNET_DEC_RUN;
+  u32 dpdnet_sc = 0;
+  dpdnet_last_skipped = 0;
+  dpdnet_last_hnb = 0;
+  u8 dpdnet_allow_skip = (!stage_short || strcmp(stage_short, "flip8") != 0);
+  if (DL_mode) {
+    if (dpdnet_pre_scored) {
+      dpdnet_dec = dpdnet_pre_dec;
+      dpdnet_sc  = dpdnet_pre_sc;
+      dpdnet_pre_scored = 0;
+    } else if (dpdnet_random50_mode) {
+      if (dpdnet_allow_skip && dpdnet_consec_skips < DPDNET_MAX_CONSEC_SKIPS && UR(100) < 50) {
+        infer_no_run++;
+        dpdnet_last_skipped = 1;
+        dpdnet_consec_skips++;
+        return 0;
+      }
+      dpdnet_consec_skips = 0;
+      infer_run++;
+    } else {
+      u64 t_inf0 = get_cur_time_us();
+      dpdnet_encode_live(out_buf, len, target_state_id, dpdnet_stage_code());
+      if (dpdnet_allow_skip && !dpdnet_is_no_gate() && stage_short && stage_short[0] == 'e' && (extras_cnt + a_extras_cnt) > 0u) {
+        u32 plen = 0u;
+        const u8 *praw = dpdnet_get_parent_raw(&plen);
+        u8 est8 = 0u, eslot = 0u;
+        if (dpdnet_match_unseen_extra(out_buf, (u32)len, praw, plen, target_state_id, &est8, &eslot)) {
+          dpdnet_extra_trials[est8][eslot]++;
+          dpdnet_allow_skip = 0u;
+        }
+      }
+      if (dpdnet_allow_skip) {
+        dpdnet_dec = dpdnet_score_candidate(&dpdnet_sc);
+        if (dpdnet_dec == DPDNET_DEC_SKIP && dpdnet_consec_skips >= DPDNET_MAX_CONSEC_SKIPS) {
+          dpdnet_dec = DPDNET_DEC_RUN;
+        }
+      }
+      u64 t_inf1 = get_cur_time_us();
+      dpdnet_infer_ipc_us_total += (t_inf1 - t_inf0);
+      if (dpdnet_dec == DPDNET_DEC_SKIP) {
+        infer_no_run++;
+        dpdnet_last_skipped = 1;
+        dpdnet_consec_skips++;
+        return 0;
+      }
+      dpdnet_consec_skips = 0;
+      infer_run++;
+      if (dpdnet_dec == DPDNET_DEC_PROBE) dpdnet_probe_count++;
+    }
   }
 
   write_to_testcase(out_buf, len);
@@ -5632,31 +5680,6 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
   }
   /* End of AFLNet code */
 
-  u32 dpdnet_dec = DPDNET_DEC_RUN;
-  u32 dpdnet_sc = 0;
-  if (DL_mode) {
-    if (dpdnet_random50_mode) {
-      if (UR(100) < 50) {
-        infer_no_run++;
-        return 0;
-      }
-      infer_run++;
-    } else {
-      u64 t_inf0 = get_cur_time_us();
-      dpdnet_serialize_messages(kl_messages);
-      dpdnet_dec = dpdnet_score_candidate(&dpdnet_sc);
-      u64 t_inf1 = get_cur_time_us();
-      dpdnet_infer_ipc_us_total += (t_inf1 - t_inf0);
-      if (dpdnet_dec == DPDNET_DEC_SKIP) {
-        infer_no_run++;
-        return 0;
-      }
-      infer_run++;
-      if (dpdnet_dec == DPDNET_DEC_PROBE) dpdnet_probe_count++;
-      succ_infer = 1;
-    }
-  }
-
   u64 dpdnet_exec_t0 = get_cur_time_us();
   fault = run_target(argv, exec_tmout);
   u64 dpdnet_exec_us = get_cur_time_us() - dpdnet_exec_t0;
@@ -5693,12 +5716,17 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
   u8 dpdnet_saved = save_if_interesting(argv, out_buf, len, fault);
   queued_discovered += dpdnet_saved;
   if (DL_mode && !dpdnet_random50_mode) {
-    u32 dpdnet_new_cov = (queued_paths > dpdnet_prev_q) ? 1 : 0;
-    u32 dpdnet_new_st  = (dpdnet_state_events > dpdnet_prev_st) ? 1 : 0;
-    u32 dpdnet_ph = hash32(trace_bits, MAP_SIZE, HASH_CONST);
-    dpdnet_send_feedback(dpdnet_ph, dpdnet_new_cov, dpdnet_new_st,
-                         dpdnet_exec_us,
-                         (dpdnet_dec == DPDNET_DEC_PROBE) ? 1 : 0,
+    uint16_t dpdnet_e1 = 0, dpdnet_e2 = 0, dpdnet_e3 = 0, dpdnet_hcnt = 0;
+    uint32_t dpdnet_chash = 0;
+    u32 dpdnet_ipw = (dpdnet_dec == DPDNET_DEC_PROBE) ? DPDNET_IPW_MULT : 1u;
+    uint32_t dpdnet_f1 = dpdnet_profile_edges(trace_bits, var_bytes, dpdnet_ipw, &dpdnet_e1, &dpdnet_e2,
+                                              &dpdnet_e3, &dpdnet_hcnt, &dpdnet_chash);
+    u32 dpdnet_new_st   = (dpdnet_state_events > dpdnet_prev_st) ? 1 : 0;
+    u32 dpdnet_new_edge = (dpdnet_last_hnb == 2 && dpdnet_f1 == 256u * dpdnet_ipw) ? 1 : 0;
+    u32 dpdnet_new_cov  = ((queued_paths > dpdnet_prev_q) && (dpdnet_f1 < 0x70000000u)) ? 1 : 0;
+    dpdnet_send_feedback(dpdnet_chash, dpdnet_e1, dpdnet_e2, dpdnet_e3, dpdnet_hcnt,
+                         dpdnet_new_cov, dpdnet_new_edge, dpdnet_new_st,
+                         dpdnet_exec_us, (dpdnet_dec == DPDNET_DEC_PROBE) ? 1 : 0,
                          dpdnet_sc, (u32)fault);
   }
 
@@ -5801,10 +5829,6 @@ static u32 calculate_score(struct queue_entry* q) {
 
   }
 
-  //给与预测正确的种子更多分数
-  if (q->has_infer > 0 ){
-      perf_score =perf_score * 2 + train_flag * 50 ;
-  }
 
   /* Final adjustment based on input depth, under the assumption that fuzzing
      deeper test cases is more likely to reveal stuff that can't be
@@ -6019,6 +6043,99 @@ static u8 could_be_interest(u32 old_val, u32 new_val, u8 blen, u8 check_le) {
    function is a tad too long... returns 0 if fuzzed successfully, 1 if
    skipped or bailed out. */
 
+
+/* Official AFL extras[]/a_extras[] variable-length span substitution (zero protocol/character heuristics) */
+static u8 *dpdnet_apply_dict_span_swap(const u8 *in_b, u32 in_l, u32 *out_new_len) {
+  if (out_new_len) *out_new_len = 0u;
+  if (!in_b || in_l < 2u || in_l > 2048u) return NULL;
+  u32 tot_toks = extras_cnt + a_extras_cnt;
+  if (tot_toks < 2u) return NULL;
+  u32 scan_l = (in_l < 1024u) ? in_l : 1024u;
+  u32 m_pos[16], m_len[16], m_gid[16];
+  u32 n_m = 0u;
+  for (u32 ei = 0u; ei < extras_cnt && n_m < 16u; ei++) {
+    u32 el = extras[ei].len;
+    if (el < 2u || el > scan_l) continue;
+    const u8 *hit = (const u8 *)memmem(in_b, scan_l, extras[ei].data, el);
+    if (hit) {
+      m_pos[n_m] = (u32)(hit - in_b);
+      m_len[n_m] = el;
+      m_gid[n_m] = ei;
+      n_m++;
+    }
+  }
+  for (u32 ai = 0u; ai < a_extras_cnt && n_m < 16u; ai++) {
+    u32 al = a_extras[ai].len;
+    if (al < 3u || al > scan_l) continue;
+    const u8 *hit = (const u8 *)memmem(in_b, scan_l, a_extras[ai].data, al);
+    if (hit) {
+      m_pos[n_m] = (u32)(hit - in_b);
+      m_len[n_m] = al;
+      m_gid[n_m] = extras_cnt + ai;
+      n_m++;
+    }
+  }
+  if (n_m == 0u) return NULL;
+  u32 pick = UR(n_m);
+  u32 pos = m_pos[pick], old_len = m_len[pick], old_gid = m_gid[pick];
+  u32 new_gid = UR(tot_toks);
+  if (new_gid == old_gid) new_gid = (new_gid + 1u) % tot_toks;
+  const u8 *new_data = (new_gid < extras_cnt) ? extras[new_gid].data : a_extras[new_gid - extras_cnt].data;
+  u32 new_len = (new_gid < extras_cnt) ? extras[new_gid].len : a_extras[new_gid - extras_cnt].len;
+  if (!new_data || new_len < 2u || new_len > 64u) return NULL;
+  u32 clen = in_l - old_len + new_len;
+  if (clen < 2u || clen > 4096u) return NULL;
+  u8 *cbuf = (u8 *)ck_alloc_nozero(clen);
+  if (pos > 0u) memcpy(cbuf, in_b, pos);
+  memcpy(cbuf + pos, new_data, new_len);
+  u32 tail_off = pos + old_len;
+  if (tail_off < in_l) memcpy(cbuf + pos + new_len, in_b + tail_off, in_l - tail_off);
+  u32 suf_s = pos + new_len;
+  if (UR(2) == 0 && clen > suf_s + 2u) {
+    u32 sp = suf_s + UR(clen - suf_s);
+    cbuf[sp] ^= (u8)(1u + UR(35));
+  }
+  if (out_new_len) *out_new_len = clen;
+  return cbuf;
+}
+
+/* Official AFL 1-step surgical atomic mutation inside CNN low-fragility span (zero protocol heuristics) */
+static void dpdnet_apply_surgical_1step(u8 *buf, u32 blen) {
+  if (!buf || blen == 0u) return;
+  u32 f_bs = 0u, f_be = blen;
+  if (dpdnet_has_sens() && blen >= 8u) {
+    if (!dpdnet_pick_fragility_span(blen, 0, UR(0x7FFFFFFF), &f_bs, &f_be) || f_be <= f_bs) {
+      f_bs = 0u;
+      f_be = blen;
+    }
+  }
+  u32 span = f_be - f_bs;
+  if (span == 0u) return;
+  u32 p = f_bs + UR(span);
+  switch (UR(4)) {
+    case 0:
+      buf[p] ^= (u8)(1u << UR(8));
+      break;
+    case 1: {
+      u8 d = (u8)(1u + UR(ARITH_MAX));
+      if (UR(2)) buf[p] += d; else buf[p] -= d;
+      break;
+    }
+    case 2:
+      buf[p] = (u8)interesting_8[UR(sizeof(interesting_8))];
+      break;
+    default:
+      if (span >= 2u) {
+        u32 p2 = f_bs + UR(span - 1u);
+        u16 iv = (u16)interesting_16[UR(sizeof(interesting_16) >> 1)];
+        *(u16 *)(buf + p2) = UR(2) ? iv : SWAP16(iv);
+      } else {
+        buf[p] ^= (u8)(1u + UR(255));
+      }
+      break;
+  }
+}
+
 static u8 fuzz_one(char** argv) {
 
   s32 len, fd, temp_len, i, j;
@@ -6192,11 +6309,20 @@ AFLNET_REGIONS_SELECTION:;
 
   //Save the len for later use
   M2_len = len;
+  u32 dpdnet_seed_skips = 0;
+  u32 dpdnet_seed_start_q = queued_paths;
+  if (DL_mode && !dpdnet_random50_mode)
+    dpdnet_cache_session_context(kl_messages, M2_prev, M2_next, orig_in, (u32)M2_len);
 
   /*********************
    * PERFORMANCE SCORE *
    *********************/
 
+  dpdnet_consec_skips = 0;
+  dpdnet_slot_retries = 0;
+  dpdnet_pre_scored = 0;
+  dpdnet_is_fresh_seed = (!dpdnet_random50_mode && DL_mode)
+      ? (u8)dpdnet_check_and_mark_state_seed(target_state_id, queue_cur->index) : 0;
   orig_perf = perf_score = calculate_score(queue_cur);
 
   /* Skip right away if -d is given, if we have done deterministic fuzzing on
@@ -6273,7 +6399,7 @@ AFLNET_REGIONS_SELECTION:;
 
       */
 
-    if (!dumb_mode && (stage_cur & 7) == 7) {
+    if (!dumb_mode && !dpdnet_last_skipped && (stage_cur & 7) == 7) {
 
       u32 cksum = hash32(trace_bits, MAP_SIZE, HASH_CONST);
 
@@ -7174,6 +7300,14 @@ skip_extras:
    ****************/
 
 havoc_stage:
+  dpdnet_slot_retries = 0;
+  dpdnet_batch_reset();
+  if (DL_mode && !dpdnet_random50_mode) {
+    dpdnet_cache_session_context(kl_messages, M2_prev, M2_next, in_buf, (u32)len);
+    if (!dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && dpdnet_gate_is_open()) {
+      dpdnet_query_block_sensitivity(in_buf, (u32)len, target_state_id);
+    }
+  }
 
 
   
@@ -7214,9 +7348,18 @@ havoc_stage:
   /* We essentially just do several thousand runs (depending on perf_score)
      where we take the input file and make random stacked tweaks. */
 
+  u8  dpdnet_batch_active = 0;
+  u32 dpdnet_cur_slots_target = 1;
   for (stage_cur = 0; stage_cur < stage_max; stage_cur++) {
 
     u32 use_stacking = 1 << (1 + UR(HAVOC_STACK_POW2));
+    u8  dpdnet_low_stack = 0;
+    if (DL_mode && dpdnet_escape_is_enabled() && !dpdnet_random50_mode && dpdnet_gate_is_open()) {
+      if ((dpdnet_batch_count() & 3u) == 3u) {
+        use_stacking = 1u;
+        dpdnet_low_stack = 1u;
+      }
+    }
 
     stage_cur_val = use_stacking;
 
@@ -7674,6 +7817,130 @@ havoc_stage:
 
     }
 
+    if (dpdnet_low_stack) {
+      u32 bslot_post = dpdnet_batch_count();
+      if (bslot_post == 3u || bslot_post == 11u) {
+        u32 sw_len = 0u;
+        u8 *sw_buf = dpdnet_apply_dict_span_swap(in_buf, (u32)len, &sw_len);
+        if (sw_buf && sw_len > 0u) {
+          ck_free(out_buf);
+          out_buf = sw_buf;
+          temp_len = (s32)sw_len;
+        } else {
+          if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+          temp_len = len;
+          memcpy(out_buf, in_buf, len);
+          dpdnet_apply_surgical_1step(out_buf, (u32)len);
+        }
+      } else if (bslot_post == 7u) {
+        if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+        temp_len = len;
+        memcpy(out_buf, in_buf, len);
+        dpdnet_apply_surgical_1step(out_buf, (u32)len);
+      } else if (bslot_post == 15u) {
+        if (UR(2) == 0 || len < 4 || len > 1024) {
+          if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+          temp_len = len;
+          memcpy(out_buf, in_buf, len);
+          dpdnet_apply_surgical_1step(out_buf, (u32)len);
+          dpdnet_apply_surgical_1step(out_buf, (u32)len);
+        } else {
+          u32 ext_l = 4u + UR(13);
+          u32 elen = (u32)len + ext_l;
+          u32 ins_p = UR(2) ? (u32)len : UR((u32)len + 1u);
+          u8 *ebuf = (u8 *)ck_alloc_nozero(elen);
+          if (ins_p > 0u) memcpy(ebuf, in_buf, ins_p);
+          if (UR(2) && (u32)len >= ext_l) {
+            u32 src_p = UR((u32)len - ext_l + 1u);
+            memcpy(ebuf + ins_p, in_buf + src_p, ext_l);
+          } else {
+            memset(ebuf + ins_p, 0, ext_l);
+          }
+          if (ins_p < (u32)len) memcpy(ebuf + ins_p + ext_l, in_buf + ins_p, (u32)len - ins_p);
+          ck_free(out_buf);
+          out_buf = ebuf;
+          temp_len = (s32)elen;
+          dpdnet_apply_surgical_1step(out_buf, elen);
+        }
+      }
+    }
+    if (DL_mode && (dpdnet_batch_active || dpdnet_gate_is_open())) {
+      if (!dpdnet_batch_active) {
+        if (!dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && !dpdnet_random50_mode) {
+          dpdnet_query_block_sensitivity(in_buf, (u32)len, target_state_id);
+        }
+        u32 rem_init = (stage_max > stage_cur) ? (u32)(stage_max - stage_cur) : 1u;
+        dpdnet_cur_slots_target = (rem_init < 16u) ? rem_init : 16u;
+        dpdnet_batch_reset();
+        dpdnet_batch_active = 1;
+      }
+      dpdnet_batch_push(out_buf, temp_len, target_state_id, dpdnet_stage_code());
+      if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+      temp_len = len;
+      memcpy(out_buf, in_buf, len);
+      if (dpdnet_batch_count() < dpdnet_cur_slots_target) {
+        stage_cur--;
+        continue;
+      }
+      u32 slots_chunk = dpdnet_cur_slots_target;
+      u32 dpdnet_bsupp = 0;
+      u32 w_idx[DPDNET_MAX_BATCH], w_dec[DPDNET_MAX_BATCH], w_sc[DPDNET_MAX_BATCH];
+      u32 n_win = dpdnet_batch_decide(0u, UR(0x7FFFFFFF), w_idx, w_dec, w_sc, &dpdnet_bsupp);
+      if (!dpdnet_random50_mode && !dpdnet_is_no_gate() && (extras_cnt + a_extras_cnt) > 0u && n_win < slots_chunk) {
+        u8 win_mask[DPDNET_MAX_BATCH];
+        memset(win_mask, 0, sizeof(win_mask));
+        for (u32 wi = 0; wi < n_win; wi++) {
+          if (w_idx[wi] < DPDNET_MAX_BATCH) win_mask[w_idx[wi]] = 1u;
+        }
+        for (u32 bi = 0; bi < slots_chunk && n_win < DPDNET_MAX_BATCH; bi++) {
+          if (win_mask[bi]) continue;
+          u32 blen = 0;
+          const u8 *bbuf = dpdnet_batch_get_buf(bi, &blen);
+          u8 est8 = 0, eslot = 0;
+          if (dpdnet_match_unseen_extra(bbuf, blen, in_buf, (u32)len, target_state_id, &est8, &eslot)) {
+            dpdnet_extra_trials[est8][eslot]++;
+            w_idx[n_win] = bi;
+            w_dec[n_win] = DPDNET_DEC_RUN;
+            w_sc[n_win]  = 0u;
+            n_win++;
+            if (dpdnet_bsupp > 0u) dpdnet_bsupp--;
+            if (infer_no_run > 0ULL) infer_no_run--;
+            infer_run++;
+          }
+        }
+      }
+      dpdnet_batch_active = 0;
+      u32 batch_skips = (slots_chunk > n_win) ? (slots_chunk - n_win) : 0u;
+      dpdnet_seed_skips += batch_skips;
+      u32 slot_adv = slots_chunk;
+      if (dpdnet_escape_is_enabled() && !dpdnet_random50_mode &&
+          (queue_cur->favored || queued_paths > dpdnet_seed_start_q) && dpdnet_seed_skips <= 96u) {
+        slot_adv = n_win + ((batch_skips + 1u) >> 1);
+        if (slot_adv == 0u) slot_adv = 1u;
+      }
+      if (slot_adv == 0u) slot_adv = 1u;
+      stage_cur += (slot_adv - 1u);
+      for (u32 wi = 0; wi < n_win; wi++) {
+        u32 wlen = 0;
+        const u8 *wbuf = dpdnet_batch_get_buf(w_idx[wi], &wlen);
+        if (!wbuf || wlen == 0) continue;
+        dpdnet_batch_activate_winner(w_idx[wi], w_dec[wi], w_sc[wi]);
+        if (common_fuzz_stuff(argv, (u8 *)wbuf, wlen)) {
+          dpdnet_batch_reset();
+          goto abandon_entry;
+        }
+        if (queued_paths != havoc_queued) {
+          if (perf_score <= HAVOC_MAX_MULT * 100) {
+            stage_max  *= 2;
+            perf_score *= 2;
+          }
+          havoc_queued = queued_paths;
+        }
+      }
+      dpdnet_batch_reset();
+      continue;
+    }
+
     if (common_fuzz_stuff(argv, out_buf, temp_len))
       goto abandon_entry;
 
@@ -7826,6 +8093,8 @@ retry_splicing:
 
 abandon_entry:
 
+  dpdnet_batch_reset();
+  dpdnet_clear_parent_buf();
   splicing_with = -1;
 
   /* Update pending_not_fuzzed count if we made it through the calibration
@@ -8458,45 +8727,7 @@ EXP_ST void setup_dirs_fds(void) {
   if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
   ck_free(tmp);
 
-/************************************************************/
 
-  tmp = alloc_printf("%s/collection", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/collection/1", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/train", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/train/1", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/test", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/test/1/", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/test/2/", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/val/", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-  tmp = alloc_printf("%s/val/1/", out_dir);
-  if (mkdir(tmp, 0700)) PFATAL("Unable to create '%s'", tmp);
-  ck_free(tmp);
-
-/************************************************************/
 
 
   /* Generally useful file descriptors. */
@@ -9239,7 +9470,7 @@ int main(int argc, char** argv) {
         break;
 
       //-----------------------------------------
-      case 'L': /* DPDNET adaptive execution admission mode */
+      case 'L': /* DPDNET v4.2 adaptive pre-execution suppression */
 
           if (DL_mode) FATAL("Multiple -L options not supported");
           DL_mode = 1;

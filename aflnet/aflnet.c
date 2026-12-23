@@ -2739,11 +2739,12 @@ int parse_net_config(u8* net_config, u8* protocol, u8** ip_address, u32* port)
   char **tokens;
   int tokenCount = 3;
 
+  memset(buf, 0, sizeof(buf));
+  if (!net_config || strlen((const char *)net_config) >= sizeof(buf)) return 1;
+
   tokens = (char**)malloc(sizeof(char*) * (tokenCount));
 
-  if (strlen(net_config) > 80) return 1;
-
-  strncpy(buf, net_config, strlen(net_config));
+  strncpy(buf, (const char *)net_config, sizeof(buf) - 1);
    str_rtrim(buf);
 
   if (!str_split(buf, "/", tokens, tokenCount))
