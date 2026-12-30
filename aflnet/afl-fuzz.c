@@ -805,11 +805,12 @@ struct queue_entry *choose_seed(u32 target_state_id, u8 mode)
   return result;
 }
 
-/***********************************DPDNET v4.6***************************************/
+/***********************************DPDNET v4.8.2*************************************/
 
 #include "aicommon.h"
 
 static double max_exec;
+static u32 dpdnet_seed_skips = 0;
 
 static inline u8 dpdnet_stage_code(void) {
   if (!stage_short) return 0;
@@ -5504,11 +5505,22 @@ static int dpdnet_match_unseen_extra(const u8 *buf, u32 len, const u8 *base_buf,
   u32 bscan_len = (base_buf && base_len > 0u) ? ((base_len < 512u) ? base_len : 512u) : 0u;
   u32 diff_cnt = 0u;
   if (base_buf && base_len > 0u) {
-    u32 lim = (scan_len < bscan_len) ? scan_len : bscan_len;
-    for (u32 di = 0u; di < lim; di++) {
-      if (buf[di] != base_buf[di]) diff_cnt++;
+    if (len == base_len) {
+      u32 lim = (scan_len < bscan_len) ? scan_len : bscan_len;
+      for (u32 di = 0u; di < lim; di++) {
+        if (buf[di] != base_buf[di]) diff_cnt++;
+      }
+    } else {
+      u32 min_l = (scan_len < bscan_len) ? scan_len : bscan_len;
+      u32 lcp = 0u;
+      while (lcp < min_l && buf[lcp] == base_buf[lcp]) lcp++;
+      int delta = (int)len - (int)base_len;
+      for (u32 di = lcp; di < scan_len; di++) {
+        int pi = (int)di - delta;
+        if (pi < (int)lcp || pi >= (int)bscan_len || buf[di] != base_buf[pi]) diff_cnt++;
+      }
+      if (delta < 0) diff_cnt += (u32)(-delta);
     }
-    diff_cnt += (len > base_len) ? (len - base_len) : (base_len - len);
   }
   u8 st8 = (u8)(((state_id ^ (state_id >> 8)) ^ (dpdnet_get_m1_len() * 131u)) & 0xFFu);
   for (u32 ei = 0u; ei < extras_cnt && ei < 192u; ei++) {
@@ -5581,6 +5593,7 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
         dpdnet_dec = dpdnet_score_candidate(&dpdnet_sc);
         if (dpdnet_dec == DPDNET_DEC_SKIP && dpdnet_consec_skips >= DPDNET_MAX_CONSEC_SKIPS) {
           dpdnet_dec = DPDNET_DEC_RUN;
+          dpdnet_inc_ood_rescue();
         }
       }
       u64 t_inf1 = get_cur_time_us();
@@ -5713,21 +5726,29 @@ EXP_ST u8 common_fuzz_stuff(char** argv, u8* out_buf, u32 len) {
 
   u32 dpdnet_prev_q = queued_paths;
   u64 dpdnet_prev_st = dpdnet_state_events;
+  uint16_t dpdnet_e1 = 0, dpdnet_e2 = 0, dpdnet_e3 = 0, dpdnet_hcnt = 0;
+  uint32_t dpdnet_chash = 0, dpdnet_f1 = 0x7FFFFFFFu;
+  u32 dpdnet_ipw = (dpdnet_dec == DPDNET_DEC_PROBE) ? DPDNET_IPW_MULT : 1u;
+  if (DL_mode && !dpdnet_random50_mode && fault != FAULT_NONE && fault != FAULT_ERROR) {
+    dpdnet_f1 = dpdnet_profile_edges(trace_bits, var_bytes, dpdnet_ipw, &dpdnet_e1, &dpdnet_e2,
+                                     &dpdnet_e3, &dpdnet_hcnt, &dpdnet_chash);
+  }
   u8 dpdnet_saved = save_if_interesting(argv, out_buf, len, fault);
   queued_discovered += dpdnet_saved;
-  if (DL_mode && !dpdnet_random50_mode) {
-    uint16_t dpdnet_e1 = 0, dpdnet_e2 = 0, dpdnet_e3 = 0, dpdnet_hcnt = 0;
-    uint32_t dpdnet_chash = 0;
-    u32 dpdnet_ipw = (dpdnet_dec == DPDNET_DEC_PROBE) ? DPDNET_IPW_MULT : 1u;
-    uint32_t dpdnet_f1 = dpdnet_profile_edges(trace_bits, var_bytes, dpdnet_ipw, &dpdnet_e1, &dpdnet_e2,
-                                              &dpdnet_e3, &dpdnet_hcnt, &dpdnet_chash);
-    u32 dpdnet_new_st   = (dpdnet_state_events > dpdnet_prev_st) ? 1 : 0;
-    u32 dpdnet_new_edge = (dpdnet_last_hnb == 2 && dpdnet_f1 == 256u * dpdnet_ipw) ? 1 : 0;
-    u32 dpdnet_new_cov  = ((queued_paths > dpdnet_prev_q) && (dpdnet_f1 < 0x70000000u)) ? 1 : 0;
-    dpdnet_send_feedback(dpdnet_chash, dpdnet_e1, dpdnet_e2, dpdnet_e3, dpdnet_hcnt,
-                         dpdnet_new_cov, dpdnet_new_edge, dpdnet_new_st,
-                         dpdnet_exec_us, (dpdnet_dec == DPDNET_DEC_PROBE) ? 1 : 0,
-                         dpdnet_sc, (u32)fault);
+  if (DL_mode && !dpdnet_random50_mode && fault != FAULT_ERROR) {
+    if (fault == FAULT_NONE) {
+      dpdnet_f1 = dpdnet_profile_edges(trace_bits, var_bytes, dpdnet_ipw, &dpdnet_e1, &dpdnet_e2,
+                                       &dpdnet_e3, &dpdnet_hcnt, &dpdnet_chash);
+    }
+    if (dpdnet_hcnt > 0u && dpdnet_f1 < 0x70000000u) {
+      u32 dpdnet_new_st   = (fault == FAULT_NONE && dpdnet_state_events > dpdnet_prev_st) ? 1 : 0;
+      u32 dpdnet_new_edge = (fault == FAULT_NONE && dpdnet_last_hnb == 2 && dpdnet_f1 == 256u * dpdnet_ipw) ? 1 : 0;
+      u32 dpdnet_new_cov  = (fault == FAULT_NONE && queued_paths > dpdnet_prev_q) ? 1 : 0;
+      dpdnet_send_feedback(dpdnet_chash, dpdnet_e1, dpdnet_e2, dpdnet_e3, dpdnet_hcnt,
+                           dpdnet_new_cov, dpdnet_new_edge, dpdnet_new_st,
+                           dpdnet_exec_us, (dpdnet_dec == DPDNET_DEC_PROBE) ? 1 : 0,
+                           dpdnet_sc, (u32)fault);
+    }
   }
 
   if (!(stage_cur % stats_update_freq) || stage_cur + 1 == stage_max)
@@ -6309,8 +6330,6 @@ AFLNET_REGIONS_SELECTION:;
 
   //Save the len for later use
   M2_len = len;
-  u32 dpdnet_seed_skips = 0;
-  u32 dpdnet_seed_start_q = queued_paths;
   if (DL_mode && !dpdnet_random50_mode)
     dpdnet_cache_session_context(kl_messages, M2_prev, M2_next, orig_in, (u32)M2_len);
 
@@ -6319,6 +6338,7 @@ AFLNET_REGIONS_SELECTION:;
    *********************/
 
   dpdnet_consec_skips = 0;
+  dpdnet_seed_skips = 0;
   dpdnet_slot_retries = 0;
   dpdnet_pre_scored = 0;
   dpdnet_is_fresh_seed = (!dpdnet_random50_mode && DL_mode)
@@ -7301,10 +7321,12 @@ skip_extras:
 
 havoc_stage:
   dpdnet_slot_retries = 0;
+  if (!splice_cycle) dpdnet_seed_skips = 0;
   dpdnet_batch_reset();
   if (DL_mode && !dpdnet_random50_mode) {
-    dpdnet_cache_session_context(kl_messages, M2_prev, M2_next, in_buf, (u32)len);
-    if (!dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && dpdnet_gate_is_open()) {
+    dpdnet_update_parent_buf(in_buf, (u32)len);
+    if (!splice_cycle && (queue_cur->favored || dpdnet_is_fresh_seed) &&
+        !dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && dpdnet_gate_is_open()) {
       dpdnet_query_block_sensitivity(in_buf, (u32)len, target_state_id);
     }
   }
@@ -7354,8 +7376,9 @@ havoc_stage:
 
     u32 use_stacking = 1 << (1 + UR(HAVOC_STACK_POW2));
     u8  dpdnet_low_stack = 0;
-    if (DL_mode && dpdnet_escape_is_enabled() && !dpdnet_random50_mode && dpdnet_gate_is_open()) {
-      if ((dpdnet_batch_count() & 3u) == 3u) {
+    if (DL_mode && dpdnet_escape_is_enabled() && !dpdnet_random50_mode && !splice_cycle && dpdnet_gate_is_open()) {
+      u32 bslot_pre = dpdnet_batch_count();
+      if ((bslot_pre & 7u) == 7u) {
         use_stacking = 1u;
         dpdnet_low_stack = 1u;
       }
@@ -7819,7 +7842,7 @@ havoc_stage:
 
     if (dpdnet_low_stack) {
       u32 bslot_post = dpdnet_batch_count();
-      if (bslot_post == 3u || bslot_post == 11u) {
+      if (bslot_post == 7u) {
         u32 sw_len = 0u;
         u8 *sw_buf = dpdnet_apply_dict_span_swap(in_buf, (u32)len, &sw_len);
         if (sw_buf && sw_len > 0u) {
@@ -7831,42 +7854,43 @@ havoc_stage:
           temp_len = len;
           memcpy(out_buf, in_buf, len);
           dpdnet_apply_surgical_1step(out_buf, (u32)len);
+          dpdnet_apply_surgical_1step(out_buf, (u32)len);
         }
-      } else if (bslot_post == 7u) {
-        if (temp_len < len) out_buf = ck_realloc(out_buf, len);
-        temp_len = len;
-        memcpy(out_buf, in_buf, len);
-        dpdnet_apply_surgical_1step(out_buf, (u32)len);
       } else if (bslot_post == 15u) {
-        if (UR(2) == 0 || len < 4 || len > 1024) {
-          if (temp_len < len) out_buf = ck_realloc(out_buf, len);
-          temp_len = len;
-          memcpy(out_buf, in_buf, len);
-          dpdnet_apply_surgical_1step(out_buf, (u32)len);
-          dpdnet_apply_surgical_1step(out_buf, (u32)len);
-        } else {
+        if (UR(3) == 0 && len >= 8 && len <= 1024) {
           u32 ext_l = 4u + UR(13);
+          if (ext_l > (u32)len) ext_l = (u32)len;
           u32 elen = (u32)len + ext_l;
-          u32 ins_p = UR(2) ? (u32)len : UR((u32)len + 1u);
+          u32 f_s = 0u, f_e = (u32)len;
+          if (!dpdnet_pick_fragility_span((u32)len, 0, UR(0x7FFFFFFF), &f_s, &f_e) || f_e <= f_s) {
+            f_s = 0u;
+            f_e = (u32)len;
+          }
+          u32 ins_p = f_s + UR(f_e - f_s + 1u);
+          if (ins_p > (u32)len) ins_p = (u32)len;
+          u32 src_p = UR((u32)len - ext_l + 1u);
           u8 *ebuf = (u8 *)ck_alloc_nozero(elen);
           if (ins_p > 0u) memcpy(ebuf, in_buf, ins_p);
-          if (UR(2) && (u32)len >= ext_l) {
-            u32 src_p = UR((u32)len - ext_l + 1u);
-            memcpy(ebuf + ins_p, in_buf + src_p, ext_l);
-          } else {
-            memset(ebuf + ins_p, 0, ext_l);
-          }
+          memcpy(ebuf + ins_p, in_buf + src_p, ext_l);
           if (ins_p < (u32)len) memcpy(ebuf + ins_p + ext_l, in_buf + ins_p, (u32)len - ins_p);
           ck_free(out_buf);
           out_buf = ebuf;
           temp_len = (s32)elen;
           dpdnet_apply_surgical_1step(out_buf, elen);
+          dpdnet_apply_surgical_1step(out_buf, elen);
+        } else {
+          if (temp_len < len) out_buf = ck_realloc(out_buf, len);
+          temp_len = len;
+          memcpy(out_buf, in_buf, len);
+          u32 n_surg = 2u + UR(2);
+          for (u32 si = 0u; si < n_surg; si++) dpdnet_apply_surgical_1step(out_buf, (u32)len);
         }
       }
     }
     if (DL_mode && (dpdnet_batch_active || dpdnet_gate_is_open())) {
       if (!dpdnet_batch_active) {
-        if (!dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && !dpdnet_random50_mode) {
+        if (!splice_cycle && (queue_cur->favored || dpdnet_is_fresh_seed) &&
+            !dpdnet_sens_was_queried() && dpdnet_escape_is_enabled() && !dpdnet_random50_mode) {
           dpdnet_query_block_sensitivity(in_buf, (u32)len, target_state_id);
         }
         u32 rem_init = (stage_max > stage_cur) ? (u32)(stage_max - stage_cur) : 1u;
@@ -7906,19 +7930,23 @@ havoc_stage:
             if (dpdnet_bsupp > 0u) dpdnet_bsupp--;
             if (infer_no_run > 0ULL) infer_no_run--;
             infer_run++;
+            dpdnet_inc_ood_rescue();
           }
         }
       }
       dpdnet_batch_active = 0;
-      u32 batch_skips = (slots_chunk > n_win) ? (slots_chunk - n_win) : 0u;
-      dpdnet_seed_skips += batch_skips;
-      u32 slot_adv = slots_chunk;
-      if (dpdnet_escape_is_enabled() && !dpdnet_random50_mode &&
-          (queue_cur->favored || queued_paths > dpdnet_seed_start_q) && dpdnet_seed_skips <= 96u) {
-        slot_adv = n_win + ((batch_skips + 1u) >> 1);
-        if (slot_adv == 0u) slot_adv = 1u;
+      u32 slot_adv = (slots_chunk > 0u) ? slots_chunk : 1u;
+      if (dpdnet_escape_is_enabled() && !splice_cycle && dpdnet_bsupp > 0u &&
+          (queue_cur->favored || dpdnet_is_fresh_seed) && dpdnet_seed_skips < 24u) {
+        u64 dpdnet_elap_ms = get_cur_time() - start_time;
+        if (total_execs > 500ULL && (total_execs * 1000ULL >= 6ULL * (dpdnet_elap_ms + 1ULL))) {
+          u32 rem_reinv = 24u - dpdnet_seed_skips;
+          u32 reinv = (dpdnet_bsupp < rem_reinv) ? dpdnet_bsupp : rem_reinv;
+          if (reinv >= slot_adv) reinv = slot_adv - 1u;
+          slot_adv -= reinv;
+          dpdnet_seed_skips += reinv;
+        }
       }
-      if (slot_adv == 0u) slot_adv = 1u;
       stage_cur += (slot_adv - 1u);
       for (u32 wi = 0; wi < n_win; wi++) {
         u32 wlen = 0;
@@ -9470,7 +9498,7 @@ int main(int argc, char** argv) {
         break;
 
       //-----------------------------------------
-      case 'L': /* DPDNET v4.2 adaptive pre-execution suppression */
+      case 'L': /* DPDNET v4.8.2 adaptive pre-execution suppression */
 
           if (DL_mode) FATAL("Multiple -L options not supported");
           DL_mode = 1;

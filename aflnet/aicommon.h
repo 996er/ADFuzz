@@ -81,7 +81,8 @@ typedef struct __attribute__((packed)) {
   volatile uint32_t batch_count;                 /* offset 365632 */
   volatile uint32_t batch_k_slot;                /* offset 365636 */
   uint8_t  block_sat_u8[DPDNET_SENS_BLOCKS];     /* offset 365640 */
-  uint8_t  batch_pad[24];                        /* offset 365672..365695 */
+  volatile uint64_t c_ood_rescues;               /* offset 365672: C-side unseen-extra rescues */
+  uint8_t  batch_pad[16];                        /* offset 365680..365695 */
   uint32_t batch_dec[DPDNET_MAX_BATCH];          /* offset 365696 (128B) */
   uint32_t batch_score[DPDNET_MAX_BATCH];        /* offset 365824 (128B) */
   uint8_t  batch_enc[DPDNET_MAX_BATCH][DPDNET_CH][DPDNET_ENC_LEN]; /* offset 365952 (98304B) */
@@ -119,6 +120,8 @@ void dpdnet_cache_session_context(klist_t(lms) *kl_messages,
                                   kliter_t(lms) *m2_prev,
                                   kliter_t(lms) *m2_next,
                                   const u8 *parent_buf, u32 parent_len);
+void dpdnet_update_parent_buf(const u8 *parent_buf, u32 parent_len);
+void dpdnet_inc_ood_rescue(void);
 void dpdnet_clear_parent_buf(void);
 const uint8_t *dpdnet_get_parent_raw(uint32_t *out_len);
 uint32_t dpdnet_get_m1_len(void);

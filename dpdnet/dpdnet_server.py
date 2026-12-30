@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """
-DPDNET v4.6.3 Purified Adaptive Pre-Execution High-Frequency Path Suppression Server.
+DPDNET v4.8.3 Purified Adaptive Pre-Execution High-Frequency Path Suppression Server.
 Implements:
-  - 3-channel (mutation-centered 3-segment M2 + pre-cached [M1,M3] session/meta + current-parent in_buf XOR diff) 3x1024 1D input
+  - 3-channel (mutation-centered 3-segment M2 + pre-cached [M1,M3] session/meta + shift-aligned in_buf XOR diff) 3x1024 1D input
   - 1D sequential CNN (SeqDPDNetCNN, 25,377 params) with byte embeddings on M2/session & multi-resolution mutation-mask skip
-  - Dimensionless Clipped-IPW (w_ipw=12.0, eps=0.0625) exponential moving edge-hit probability p_t(e) in [0, 1]
-    consistently applied across edge_freq, weighted quantile rho_sat, continuous weighted BCE loss, and online V_probe
-  - Strictly disjoint unseen novelty evaluation with un-scaled conservative small-sample upper bound:
-    FPR_N^eff(tau) = (1 - eps) * (fp_nov + 0.25) / (n_nov + 0.50) <= tau_fpr = 0.080
-  - Pure calibrated threshold admission (ZERO argmin tournament truncation; 100% calibration-inference distribution invariance)
+  - Multi-scale Clipped-IPW (w_ipw=12.0, eps=0.0625) 2nd-rarest edge saturation blending short (W_short=2048) & multi-cycle (W_long=8000)
+    with 50/50 balanced campaign-pool quantile semantically capped at rho_sat in [0.055, 0.36] (pi_max=0.34)
+  - Hamilton dual-stratum (50/50 recent/reservoir) state-stratified 4-exec chronological block hold-out (zero active-state starvation at N=6144)
+    + Horvitz-Thompson unbiased live validation ring V_live_eval (RUN w_ht=1, PROBE w_ht=1/eps=16) eliminating one-sided V_probe selection bias,
+    with zero label smoothing, 0.016 logit L2, & gentle 0.92/0.08 shrink-perturb
+  - State-stratified strictly disjoint unseen novelty frontier (M_nov_half=128; V_nov_train disjoint from V_val_fixed) evaluated consistently on
+    2nd-rarest bottleneck saturation with slow-decaying envelope (0.995), peak_cut=max(0.24,min(0.38,1.05*rho_cut)), & ZERO rare_negs proxy backfill
+    with un-scaled conservative small-sample upper bound FPR_N^eff(tau) = (1 - eps) * (fp_nov + 0.25) / (n_nov + 0.50) <= 0.065
+  - Pure calibrated threshold admission (ZERO argmin tournament truncation; min_tau=0.50, s_max=0.68; SHM-synced C OOD rescues)
+  - Budgeted online retraining (~1.30-1.57s full-pool on CPU, M_train=1024, inc_epochs=4, beta_max=0.015), exponential recovery backoff, & JS drift (tau_js=0.24)
   - Non-strawman 5-tier multi-granularity quantized FreqHash baseline fitted on full held-out-clean training history
   - Vectorized B<=16 micro-batch scoring (CMD_SCORE_BATCH) & lazy B=32 spatial-fragility probing (CMD_SENS)
 """
@@ -70,6 +75,8 @@ assert EDGE_FREQ_OFFSET == 103488
 BATCH_HDR_OFFSET = EDGE_FREQ_OFFSET + MAP_SIZE * 4
 assert BATCH_HDR_OFFSET == 365632
 BLOCK_SAT_OFFSET = BATCH_HDR_OFFSET + 8
+OOD_RESCUE_OFFSET = BLOCK_SAT_OFFSET + SENS_BLOCKS
+assert OOD_RESCUE_OFFSET == 365672
 BATCH_DEC_OFFSET = BATCH_HDR_OFFSET + 64
 assert BATCH_DEC_OFFSET == 365696
 BATCH_SCORE_OFFSET = BATCH_DEC_OFFSET + MAX_BATCH * 4
@@ -219,40 +226,41 @@ class DPDNetEngine:
 
         # Dimensionless normalized bottleneck hit-probability rho_t(x) in [0, 1]
         self.rho_floor = float(os.environ.get("DPDNET_RHO_FLOOR", "0.055"))
-        self.pi_max = float(os.environ.get("DPDNET_PI_MAX", "0.32"))
+        self.rho_cap = float(os.environ.get("DPDNET_RHO_CAP", "0.36"))
+        self.pi_max = float(os.environ.get("DPDNET_PI_MAX", "0.34"))
         self.tau_h = float(os.environ.get("DPDNET_TAU_H", "0.10"))
         self.tau_cov = float(os.environ.get("DPDNET_TAU_COV", "0.16"))
         self.tau_state = float(os.environ.get("DPDNET_TAU_STATE", "0.05"))
 
-        # Base-rate-relative precision + Youden-J + conservative small-sample unseen FPR_N <= 0.080
+        # Base-rate-relative precision + Youden-J + conservative small-sample unseen FPR_N <= 0.065
         self.tau_prec_floor = float(os.environ.get("DPDNET_TAU_PREC_FLOOR", "0.45"))
         self.tau_prec = self.tau_prec_floor
         self.tau_youden = float(os.environ.get("DPDNET_TAU_YOUDEN", "0.16"))
-        self.tau_fpr = float(os.environ.get("DPDNET_TAU_FPR", "0.080"))
+        self.tau_fpr = float(os.environ.get("DPDNET_TAU_FPR", "0.065"))
         self.tau_gain = float(os.environ.get("DPDNET_TAU_GAIN", "1.14"))
-        self.s_max = float(os.environ.get("DPDNET_S_MAX", "0.64"))
+        self.s_max = float(os.environ.get("DPDNET_S_MAX", "0.68"))
         self.N_cool = int(os.environ.get("DPDNET_N_COOL", "16"))  # candidate slots on new_state only
         self.epsilon = float(os.environ.get("DPDNET_EPSILON", "0.0625"))
         self.ipw_probe = float(os.environ.get("DPDNET_IPW_PROBE", "12.0"))
         self.m_min = int(os.environ.get("DPDNET_M_MIN", "8"))
         self.min_nov_eval = int(os.environ.get("DPDNET_MIN_NOV_EVAL", "4"))
-        self.M_nov_half = int(os.environ.get("DPDNET_M_NOV_HALF", "48"))
+        self.M_nov_half = int(os.environ.get("DPDNET_M_NOV_HALF", "128"))
 
         # Speed-adaptive budgeted online retraining (zero-stall CMD_FEEDBACK handshake)
-        self.tau_js = float(os.environ.get("DPDNET_TAU_JS", "0.18"))
+        self.tau_js = float(os.environ.get("DPDNET_TAU_JS", "0.24"))
         self.N_retrain = int(os.environ.get("DPDNET_N_RETRAIN", "1500"))
         self.N_retrain_slow = int(os.environ.get("DPDNET_N_RETRAIN_SLOW", "400"))
         self.N_retrain_recover = int(os.environ.get("DPDNET_N_RETRAIN_RECOVER", "128"))
-        self.min_retrain_sec = float(os.environ.get("DPDNET_MIN_RETRAIN_SEC", "120.0"))
+        self.min_retrain_sec = float(os.environ.get("DPDNET_MIN_RETRAIN_SEC", "180.0"))
         self.slow_retrain_sec = float(os.environ.get("DPDNET_SLOW_RETRAIN_SEC", "150.0"))
         self.min_recover_sec = float(os.environ.get("DPDNET_MIN_RECOVER_SEC", "25.0"))
-        self.beta_max = float(os.environ.get("DPDNET_BETA_MAX", "0.012"))
-        self.M_train = int(os.environ.get("DPDNET_M_TRAIN", "512"))
+        self.beta_max = float(os.environ.get("DPDNET_BETA_MAX", "0.015"))
+        self.M_train = int(os.environ.get("DPDNET_M_TRAIN", "1024"))
         self.omega_nov = float(os.environ.get("DPDNET_OMEGA_NOV", "2.5"))
         self.lr = float(os.environ.get("DPDNET_LR", "0.003"))
         self.init_epochs = int(os.environ.get("DPDNET_INIT_EPOCHS", "8"))
-        self.inc_epochs = int(os.environ.get("DPDNET_INC_EPOCHS", "3"))
-        self.batch_size = int(os.environ.get("DPDNET_BATCH", "64"))
+        self.inc_epochs = int(os.environ.get("DPDNET_INC_EPOCHS", "4"))
+        self.batch_size = int(os.environ.get("DPDNET_BATCH", "96"))
 
         # Local fallback edge_weight_q8 when running unit tests without shm_mm
         self._sim_edge_weight_q8 = 0
@@ -295,26 +303,33 @@ class DPDNetEngine:
             self.optimizer = torch.optim.Adam(self.cnn.parameters(), lr=self.lr, weight_decay=5e-4)
             self.param_count = sum(p.numel() for p in self.cnn.parameters())
 
-        # Campaign-horizon coarse sketch table, peak edge saturation, rarest-edge visit counts, & disjoint buffers
+        # Campaign-horizon coarse sketch table, multi-cycle long_edge_rho (W_long=8000), & state-stratified disjoint buffers
+        self.long_edge_rho = np.zeros(MAP_SIZE, dtype=np.float32)
+        self.long_rho_init = False
         self.peak_edge_rho = np.zeros(MAP_SIZE, dtype=np.float32)
         self.peak_edge_q24 = np.zeros(MAP_SIZE, dtype=np.uint32)
         self.edge_hit_count = np.zeros(MAP_SIZE, dtype=np.int32)
+        self.edge_est_hits = np.zeros(MAP_SIZE, dtype=np.float32)
+        self._last_est_exec = 0
         self.coarse_freq = {}
         self.prog_window = collections.deque(maxlen=self.N_prog)
         self.recent_buf = collections.deque(maxlen=self.N_recent)
         self.reservoir_buf = []
         self.reservoir_seen = 0
 
-        # Strictly disjoint novelty split: V_nov_train (train only) vs V_nov_eval (eval only)
+        # Strictly disjoint state-stratified novelty split: V_nov_train (train only) vs V_nov_eval (eval only)
         self.nov_seen_count = 0
         self.trained_nov_seen = 0
         self.ood_drift_retrain = False
-        self.V_nov_train = collections.deque(maxlen=self.M_nov_half)
-        self.V_nov_eval = collections.deque(maxlen=self.M_nov_half)
-        self.V_nov_eval_scores = collections.deque(maxlen=self.M_nov_half)
+        self.consec_failed_retrains = 0
+        self.last_c_ood_rescues = 0
+        self.V_nov_train = []
+        self.V_nov_eval = []
+        self.V_nov_eval_scores = []
 
-        self.V_val_fixed = []  # [(score, y_obs, ipw_w)]
+        self.V_val_fixed = []  # [(score, y_obs, ipw_w, rho, is_recent)]
         self.V_probe = collections.deque(maxlen=200)
+        self.V_live_eval = collections.deque(maxlen=512)  # unbiased HT live ring: (sc, e1, e2, e3, hc, nov, w_ht)
 
         # Profiling & calibrated gate state
         self.P_t = {}
@@ -352,6 +367,7 @@ class DPDNetEngine:
         self.on_cands_since_train = 0
         self.on_skips_since_train = 0
         self.last_train_wall = self.start_wall
+        self.last_train_attempt_exec = 0
         self.last_stats_exec = 0
 
         # Telemetry counters
@@ -455,6 +471,66 @@ class DPDNetEngine:
         out = np.where(vc >= 2, f_sorted[:, 1], np.where(vc == 1, f_sorted[:, 0], np.where(hc > 0, 2.0, 0.0)))
         return out.astype(np.float32)
 
+    def _sync_ood_rescues(self):
+        if self.shm_mm is None:
+            return
+        cur = struct.unpack_from("<Q", self.shm_mm, OOD_RESCUE_OFFSET)[0]
+        if cur > self.last_c_ood_rescues:
+            d = int(cur - self.last_c_ood_rescues)
+            self.last_c_ood_rescues = int(cur)
+            d_eff = min(d, self.candidates_skip)
+            self.candidates_skip -= d_eff
+            self.candidates_run += d_eff
+
+    def _append_stratified_nov(self, buf: list, score_buf, item: tuple, sc=None):
+        """Append novelty anchor with per-state stratified eviction so rare IPSM states never get wiped out."""
+        if len(buf) >= self.M_nov_half:
+            counts = {}
+            for it in buf:
+                sid = int(it[7]) if len(it) > 7 else 0
+                counts[sid] = counts.get(sid, 0) + 1
+            max_sid = max(counts.items(), key=lambda kv: kv[1])[0]
+            evict_idx = 0
+            for idx, it in enumerate(buf):
+                sid = int(it[7]) if len(it) > 7 else 0
+                if sid == max_sid:
+                    evict_idx = idx
+                    break
+            buf.pop(evict_idx)
+            if score_buf is not None and evict_idx < len(score_buf):
+                score_buf.pop(evict_idx)
+        buf.append(item)
+        if score_buf is not None:
+            score_buf.append(float(sc))
+
+    def _bottleneck_eff_one(self, ef: np.ndarray, ew_q8: float, e1: int, e2: int, e3: int, hit_cnt: int) -> float:
+        r_s = self._bottleneck_one(ef, ew_q8, e1, e2, e3, hit_cnt)
+        if r_s > 1.0 or (not self.long_rho_init) or self.execs_total < 512:
+            return r_s
+        r_l = self._bottleneck_peak_one(self.long_edge_rho, ef, e1, e2, e3, hit_cnt)
+        if r_l > 1.0:
+            return r_s
+        return 0.45 * r_s + 0.55 * r_l
+
+    def _bottleneck_eff_batch(self, ef: np.ndarray, ew_q8: float, recs_edge_tuples: list) -> np.ndarray:
+        r_s = self._bottleneck_batch(ef, ew_q8, recs_edge_tuples)
+        if (not self.long_rho_init) or self.execs_total < 512 or len(r_s) == 0:
+            return r_s
+        arr = np.array(recs_edge_tuples, dtype=np.int32)
+        raw = ef[arr[:, :3]]
+        hc = arr[:, 3]
+        fl = self.long_edge_rho[arr[:, :3]].astype(np.float64)
+        invalid = (raw >= VAR_Q24)
+        invalid[:, 0] |= (hc < 1)
+        invalid[:, 1] |= (hc < 2)
+        invalid[:, 2] |= (hc < 3)
+        fl[invalid] = np.inf
+        fl_sorted = np.sort(fl, axis=1)
+        vc = np.sum(np.isfinite(fl_sorted), axis=1)
+        r_l = np.where(vc >= 2, fl_sorted[:, 1], np.where(vc == 1, fl_sorted[:, 0], np.where(hc > 0, 2.0, 0.0))).astype(np.float32)
+        valid = (r_s <= 1.0) & (r_l <= 1.0)
+        return np.where(valid, 0.45 * r_s + 0.55 * r_l, r_s).astype(np.float32)
+
     @staticmethod
     def _weighted_quantile(vals: np.ndarray, weights: np.ndarray, q: float) -> float:
         if len(vals) == 0:
@@ -484,15 +560,34 @@ class DPDNetEngine:
             out=self.peak_edge_q24,
         )
 
+        if self.execs_total > self._last_est_exec and ew_q8 >= 64.0 * 256.0:
+            d_exec = min(256, self.execs_total - self._last_est_exec)
+            self._last_est_exec = self.execs_total
+            inv_ew_h = 1.0 / ew_q8
+            cur_hit_p = np.where(ef_snap < VAR_Q24, np.minimum(1.0, ef_snap.astype(np.float32) * inv_ew_h), 0.0)
+            self.edge_est_hits += float(d_exec) * cur_hit_p
+
         if self.execs_total >= self.N_warm and ew_q8 >= 128.0 * 256.0:
             inv_ew = 1.0 / ew_q8
             cur_rho = np.where(ef_snap < VAR_Q24, np.minimum(1.0, ef_snap.astype(np.float32) * inv_ew), 0.0)
-            np.maximum(self.peak_edge_rho, cur_rho, out=self.peak_edge_rho)
+            if not self.long_rho_init:
+                self.long_edge_rho[:] = cur_rho
+                self.long_rho_init = True
+            elif do_decay:
+                alpha_l = 0.016  # 128 / 8000 -> W_long = 8,000 multi-cycle horizon (4x W_short)
+                self.long_edge_rho *= (1.0 - alpha_l)
+                self.long_edge_rho += alpha_l * cur_rho
+                self.long_edge_rho[ef_snap >= VAR_Q24] = 0.0
+            if do_decay:
+                self.peak_edge_rho *= 0.995  # slow-decaying multi-cycle envelope (half-life ~18k execs)
+            if self.execs_total >= 512:
+                np.maximum(self.peak_edge_rho, self.long_edge_rho, out=self.peak_edge_rho)
+                self.peak_edge_rho[ef_snap >= VAR_Q24] = 0.0
 
         if do_decay and self.coarse_freq:
             pruned = {}
             for p, v in self.coarse_freq.items():
-                nv = v * 0.96875  # synced with 248/256
+                nv = v * 0.992  # multi-cycle coarse-sketch horizon
                 if nv >= 0.05:
                     pruned[p] = nv
             self.coarse_freq = pruned
@@ -503,16 +598,20 @@ class DPDNetEngine:
             edge_tuples = [(r[1], r[2], r[3], r[4]) for r in self.recent_buf]
             novs = np.array([r[5] for r in self.recent_buf], dtype=np.uint8)
             w_arr = np.array([r[6] for r in self.recent_buf], dtype=np.float64)
-            rhos = self._bottleneck_batch(ef_snap, ew_q8, edge_tuples)
+            rhos = self._bottleneck_eff_batch(ef_snap, ew_q8, edge_tuples)
             valid_mask = rhos <= 1.0
             sat_floor_mask = (rhos >= self.rho_floor) & valid_mask & (novs == 0)
             self.h_t = float(np.sum(w_arr[sat_floor_mask]) / max(1.0, float(np.sum(w_arr))))
             if self.reservoir_buf:
                 res_tuples = [(r[1], r[2], r[3], r[4]) for r in self.reservoir_buf]
                 res_w = np.array([r[6] for r in self.reservoir_buf], dtype=np.float64)
-                res_rhos = self._bottleneck_batch(ef_snap, ew_q8, res_tuples)
+                res_rhos = self._bottleneck_eff_batch(ef_snap, ew_q8, res_tuples)
+                rec_mass = float(np.sum(w_arr))
+                res_mass = float(np.sum(res_w))
+                frac = min(1.0, len(self.reservoir_buf) / 512.0)
+                res_scale = (frac * rec_mass) / max(1.0, res_mass)
                 all_rhos = np.concatenate((rhos, res_rhos), axis=0)
-                all_w = np.concatenate((w_arr, res_w), axis=0)
+                all_w = np.concatenate((w_arr, res_w * res_scale), axis=0)
             else:
                 all_rhos = rhos
                 all_w = w_arr
@@ -521,7 +620,7 @@ class DPDNetEngine:
             valid_w = all_w[all_valid_mask]
             if len(valid_rhos) > 0:
                 q_cut = self._weighted_quantile(valid_rhos, valid_w, 1.0 - self.pi_max)
-                self.rho_sat = max(self.rho_floor, min(0.95, q_cut * 0.999))
+                self.rho_sat = max(self.rho_floor, min(self.rho_cap, q_cut * 0.999))
             else:
                 self.rho_sat = self.rho_floor
         else:
@@ -568,40 +667,42 @@ class DPDNetEngine:
         return max(0.0, min(1.0, js))
 
     def _select_active_nov_eval_scores(self, ef_snap: np.ndarray, ew_q8: float, max_nov_idx: int = None):
-        """Select strictly disjoint non-saturated V_nov_eval anchors; on full graduation, backfill rarest held-out negatives."""
+        """Select strictly disjoint label-aligned non-hub V_nov_eval structural anchors (ZERO rare_negs proxy backfill)."""
         pool_total = 0
-        below = []
+        non_hub = []
         rho_cut = self.rho_sat
-        peak_cut = max(0.055, min(rho_cut, 0.070))
+        peak_cut = max(0.24, min(0.38, 1.05 * rho_cut))
         for item, sc in zip(self.V_nov_eval, self.V_nov_eval_scores):
             if max_nov_idx is not None and len(item) > 6 and int(item[6]) >= max_nov_idx:
                 continue
             pool_total += 1
             e1, e2, e3, hc = item[1], item[2], item[3], item[4]
             h0 = int(item[5]) if len(item) > 5 else 0
-            hits_delta = int(self.edge_hit_count[e1]) - h0
-            if hits_delta >= 6:
+            disc_exec = int(item[8]) if len(item) > 8 else 0
+            h0_est = float(item[9]) if len(item) > 9 else 0.0
+            age = max(0, self.execs_total - disc_exec)
+            rho_b = self._bottleneck_eff_one(ef_snap, ew_q8, e1, e2, e3, hc)
+            if rho_b > 1.0:
                 continue
-            if len(item) > 6 and (self.nov_seen_count - int(item[6])) >= 36 and hits_delta >= 2:
+            peak_b = self._bottleneck_peak_one(self.peak_edge_rho, ef_snap, e1, e2, e3, hc)
+            hits_d = max(0, int(self.edge_hit_count[e1]) - h0)
+            est_d = max(0.0, float(self.edge_est_hits[e1]) - h0_est)
+            grad_hits = max(64, int(max(0.08, 0.35 * rho_cut) * age))
+            grad_est = max(160.0, max(0.12, 0.50 * rho_cut) * float(age))
+            if age >= 1024 and (hits_d >= grad_hits or est_d >= grad_est or peak_b >= peak_cut):
                 continue
-            rho = self._bottleneck_one(ef_snap, ew_q8, e1, e2, e3, hc)
-            if rho > 1.0:
-                continue
-            p_rho = self._bottleneck_peak_one(self.peak_edge_rho, ef_snap, e1, e2, e3, hc)
-            if (rho < rho_cut) and (p_rho < peak_cut):
-                below.append(sc)
-        if pool_total < self.min_nov_eval:
+            non_hub.append((rho_b, age, float(sc)))
+        if pool_total < self.min_nov_eval or len(non_hub) < self.min_nov_eval:
             return [], False
+        below = [sc for rho_b, age, sc in non_hub if (age < 1024 or rho_b < rho_cut)]
         if len(below) >= self.min_nov_eval:
             return below, False
-        rare_negs = [
-            (float(it[3]), float(it[0]))
-            for it in self.V_val_fixed
-            if len(it) > 3 and it[1] == 0 and float(it[3]) < rho_cut
-        ]
-        rare_negs.sort(key=lambda pair: pair[0])
-        need = max(0, 16 - len(below))
-        return below + [sc for _, sc in rare_negs[:need]], True
+        near_cap = min(0.40, 1.15 * rho_cut)
+        near = [(rho_b, sc) for rho_b, age, sc in non_hub if rho_b < near_cap]
+        if len(near) < self.min_nov_eval:
+            return [], False
+        near.sort(key=lambda t: t[0])
+        return [sc for _, sc in near[:max(self.min_nov_eval, min(12, len(near)))]], False
 
     def _eval_at_tau(self, tau: float, use_probes: bool = True, ef_snap: np.ndarray = None, ew_q8: float = None, max_nov_idx: int = None):
         """Evaluate consistent IPW-weighted Prec_HF, Youden-J, un-scaled conservative unseen FPR_N, pred_rate, pi_t, and G_nov(tau)."""
@@ -641,20 +742,33 @@ class DPDNetEngine:
                     pred_pos += w_obs
                     false_pos += w_obs
 
-        if use_probes and len(self.V_probe) >= 12:
-            w_p = min(self.ipw_probe, max(1.0, (0.35 * tot_eval) / float(len(self.V_probe))))
-            for sc, y_obs in self.V_probe:
-                tot_eval += w_p
-                if y_obs == 1:
-                    pos_tot += w_p
-                    if sc >= tau:
-                        pred_pos += w_p
-                        true_pos += w_p
-                else:
-                    neg_tot += w_p
-                    if sc >= tau:
-                        pred_pos += w_p
-                        false_pos += w_p
+        if use_probes and len(self.V_live_eval) >= 32:
+            live_tuples = [(it[1], it[2], it[3], it[4]) for it in self.V_live_eval]
+            live_rhos = self._bottleneck_eff_batch(ef_snap, ew_q8, live_tuples)
+            live_raw_tot = sum(float(it[6]) for it, r in zip(self.V_live_eval, live_rhos) if float(r) <= 1.0)
+            if live_raw_tot > 0.0:
+                base_tot = tot_eval if tot_eval > 0.0 else live_raw_tot
+                live_frac = min(1.0, len(self.V_live_eval) / 192.0)
+                live_scale = (live_frac * base_tot) / live_raw_tot
+                rho_cut_ev = self.rho_sat
+                for it, r in zip(self.V_live_eval, live_rhos):
+                    rf = float(r)
+                    if rf > 1.0:
+                        continue
+                    sc = float(it[0])
+                    y_obs = 1 if ((rf >= rho_cut_ev) and (int(it[5]) == 0)) else 0
+                    w_obs = float(it[6]) * live_scale
+                    tot_eval += w_obs
+                    if y_obs == 1:
+                        pos_tot += w_obs
+                        if sc >= tau:
+                            pred_pos += w_obs
+                            true_pos += w_obs
+                    else:
+                        neg_tot += w_obs
+                        if sc >= tau:
+                            pred_pos += w_obs
+                            false_pos += w_obs
 
         if n_nov < self.min_nov_eval:
             return False, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, n_nov
@@ -677,7 +791,7 @@ class DPDNetEngine:
 
     def _candidate_taus(self, min_tau: float) -> list:
         cands = set()
-        for k in range(14, 25):
+        for k in range(12, 25):
             t = round(k * 0.04, 4)
             if min_tau <= t < 1.0 - 1e-6:
                 cands.add(t)
@@ -738,7 +852,7 @@ class DPDNetEngine:
             self._apply_tau_stats(0.65, stats, ok=True)
             return
 
-        best_tau, best_stats = self._sweep_tau(min_tau=0.55, use_probes=False, ef_snap=ef_snap, ew_q8=ew_q8)
+        best_tau, best_stats = self._sweep_tau(min_tau=0.50, use_probes=False, ef_snap=ef_snap, ew_q8=ew_q8)
         if best_tau is not None:
             self._apply_tau_stats(best_tau, best_stats, ok=True)
         else:
@@ -765,11 +879,11 @@ class DPDNetEngine:
 
         if self.rel_on_ok:
             if (not d_ok) or (prate > self.s_max + 0.03) or (prec < prec_req - 0.05) or (yj < self.tau_youden - 0.05) or (fpr > self.tau_fpr + 0.020) or (ng < 1.08):
-                new_tau, new_stats = self._sweep_tau(min_tau=0.55, use_probes=True, ef_snap=ef_snap, ew_q8=ew_q8)
+                new_tau, new_stats = self._sweep_tau(min_tau=0.50, use_probes=True, ef_snap=ef_snap, ew_q8=ew_q8)
                 if new_tau is not None:
                     self._apply_tau_stats(new_tau, new_stats, ok=True)
                     self.step_up_count += 1
-                elif self.nov_seen_count > self.trained_nov_seen:
+                elif self.mode != "no_adapt" and self.nov_seen_count > self.trained_nov_seen:
                     hz_tau, hz_stats = self._sweep_tau(
                         min_tau=max(0.75, self.tau_on),
                         use_probes=True,
@@ -788,7 +902,7 @@ class DPDNetEngine:
                 else:
                     self.rel_on_ok = False
         else:
-            new_tau, new_stats = self._sweep_tau(min_tau=0.55, use_probes=True, ef_snap=ef_snap, ew_q8=ew_q8)
+            new_tau, new_stats = self._sweep_tau(min_tau=0.50, use_probes=True, ef_snap=ef_snap, ew_q8=ew_q8)
             if new_tau is not None:
                 self._apply_tau_stats(new_tau, new_stats, ok=True)
 
@@ -836,9 +950,132 @@ class DPDNetEngine:
         self.cum_py_infer_sec += (time.perf_counter() - t0)
         return sc
 
+    def _stratified_block_holdout(self, recs: list, n_recent: int, val_n: int, nov_trn_ids: set) -> list:
+        """Hamilton dual-stratum (50/50 recent/reservoir) state-stratified 4-exec block hold-out.
+
+        Guarantees zero active-state starvation even at full campaign pool (len(recs)=6,144),
+        preserves 50/50 recent-vs-reservoir balance, keeps 4-exec micro-batch bursts grouped,
+        and never truncates val_idx in dictionary insertion order.
+        """
+        rec_blocks = {}
+        res_blocks = {}
+        for seg_s, seg_e, bmap in ((0, n_recent, rec_blocks), (n_recent, len(recs), res_blocks)):
+            for blk_start in range(seg_s, seg_e, 4):
+                blk = [
+                    j for j in range(blk_start, min(seg_e, blk_start + 4))
+                    if id(recs[j][0]) not in nov_trn_ids
+                ]
+                if not blk:
+                    continue
+                enc_m = recs[blk[0]][0][1]
+                sid = int(enc_m[7]) | (int(enc_m[8]) << 8)
+                bmap.setdefault(sid, []).append(blk)
+
+        for bmap in (rec_blocks, res_blocks):
+            for blks in bmap.values():
+                self.rng.shuffle(blks)
+
+        rec_cap = sum(len(v) for v in rec_blocks.values())
+        res_cap = sum(len(v) for v in res_blocks.values())
+        tot_blks_all = rec_cap + res_cap
+        tot_elig_all = sum(len(b) for m in (rec_blocks, res_blocks) for blks in m.values() for b in blks)
+        if tot_blks_all == 0 or tot_elig_all == 0:
+            return []
+
+        avg_blk = max(1.0, float(tot_elig_all) / float(tot_blks_all))
+        tot_target_blks = min(tot_blks_all, max(1, int(round(float(val_n) / avg_blk))))
+        n_res_tot = max(0, len(recs) - n_recent)
+
+        if rec_cap > 0 and res_cap > 0 and n_res_tot > 0:
+            res_w_frac = min(1.0, float(n_res_tot) / 512.0)
+            res_share = res_w_frac / (1.0 + res_w_frac)
+            target_res_blks = min(res_cap, max(1, int(round(tot_target_blks * res_share))))
+            target_rec_blks = min(rec_cap, max(1, tot_target_blks - target_res_blks))
+            if target_rec_blks + target_res_blks < tot_target_blks:
+                rem = tot_target_blks - (target_rec_blks + target_res_blks)
+                add_r = min(rem, rec_cap - target_rec_blks)
+                target_rec_blks += add_r
+                target_res_blks += min(rem - add_r, res_cap - target_res_blks)
+        elif rec_cap > 0:
+            target_rec_blks = min(rec_cap, tot_target_blks)
+            target_res_blks = 0
+        else:
+            target_rec_blks = 0
+            target_res_blks = min(res_cap, tot_target_blks)
+
+        def _allocate_stratum(bmap: dict, target_b: int, other_bmap: dict, already_covered: set) -> dict:
+            if target_b <= 0 or not bmap:
+                return {}
+            tot_b = sum(len(v) for v in bmap.values())
+            sids = list(bmap.keys())
+            self.rng.shuffle(sids)
+            alloc = {}
+            rema = []
+            used = 0
+            for sid in sids:
+                m = len(bmap[sid])
+                tot_m = m + len(other_bmap.get(sid, []))
+                max_hold = (m - 1) if (tot_m == m and m >= 2) else m
+                exact = (float(target_b) * float(m)) / max(1.0, float(tot_b))
+                base = min(max_hold, int(math.floor(exact)))
+                alloc[sid] = base
+                used += base
+                if base < max_hold:
+                    need_cov = 1 if (tot_m >= 3 and (sid not in already_covered) and base == 0) else 0
+                    rema.append((need_cov, exact - math.floor(exact), self.rng.random(), sid, max_hold))
+            rema.sort(reverse=True)
+            for _, _, _, sid, max_hold in rema:
+                if used >= target_b:
+                    break
+                if alloc[sid] < max_hold:
+                    alloc[sid] += 1
+                    used += 1
+            if used < target_b:
+                for sid in sids:
+                    m = len(bmap[sid])
+                    tot_m = m + len(other_bmap.get(sid, []))
+                    max_hold = (m - 1) if (tot_m == m and m >= 2) else m
+                    while used < target_b and alloc[sid] < max_hold:
+                        alloc[sid] += 1
+                        used += 1
+            return alloc
+
+        alloc_rec = _allocate_stratum(rec_blocks, target_rec_blks, res_blocks, set())
+        covered = {sid for sid, k in alloc_rec.items() if k > 0}
+        alloc_res = _allocate_stratum(res_blocks, target_res_blks, rec_blocks, covered)
+
+        all_sids = list(set(rec_blocks.keys()) | set(res_blocks.keys()))
+        self.rng.shuffle(all_sids)
+        for sid in all_sids:
+            tot_m = len(rec_blocks.get(sid, [])) + len(res_blocks.get(sid, []))
+            if tot_m >= 3 and (alloc_rec.get(sid, 0) + alloc_res.get(sid, 0)) == 0:
+                order_pair = (
+                    ((alloc_res, res_blocks), (alloc_rec, rec_blocks))
+                    if len(res_blocks.get(sid, [])) >= len(rec_blocks.get(sid, []))
+                    else ((alloc_rec, rec_blocks), (alloc_res, res_blocks))
+                )
+                for alloc_m, bmap in order_pair:
+                    if len(bmap.get(sid, [])) > 0:
+                        donors = [d for d, k in alloc_m.items() if k >= 2]
+                        if donors:
+                            donor = max(donors, key=lambda d: alloc_m[d])
+                            alloc_m[donor] -= 1
+                            alloc_m[sid] = alloc_m.get(sid, 0) + 1
+                            break
+
+        val_idx = []
+        for sid, k in alloc_rec.items():
+            for b in rec_blocks[sid][:k]:
+                val_idx.extend(b)
+        for sid, k in alloc_res.items():
+            for b in res_blocks[sid][:k]:
+                val_idx.extend(b)
+        return val_idx
+
     def _train_or_update(self, initial: bool = False):
         t0 = time.perf_counter()
         self.pending_train = False
+        self.last_train_attempt_exec = self.execs_total
         ef_snap = self.edge_freq.copy()
         ew_q8 = self.get_edge_weight_q8()
         self._decay_and_recompute_profile(do_decay=False, ef_snap=ef_snap, ew_q8=ew_q8)
@@ -851,66 +1088,108 @@ class DPDNetEngine:
             self.cum_train_sec += (time.perf_counter() - t0)
             return
 
+        n_recent = len(self.recent_buf)
         recs = list(self.recent_buf) + list(self.reservoir_buf)
         if len(recs) < 180:
             self.cum_train_sec += (time.perf_counter() - t0)
             return
 
         edge_tuples = [(r[1], r[2], r[3], r[4]) for r in recs]
-        rhos = self._bottleneck_batch(ef_snap, ew_q8, edge_tuples)
+        rhos = self._bottleneck_eff_batch(ef_snap, ew_q8, edge_tuples)
         rho_cut = self.rho_sat
 
-        indices = list(range(len(recs)))
-        self.rng.shuffle(indices)
-        val_n = min(500, max(96, int(0.18 * len(recs))))
-        val_idx = indices[:val_n]
-        trn_all_idx = indices[val_n:]
-        trn_idx = trn_all_idx[:self.M_train] if len(trn_all_idx) > self.M_train else trn_all_idx
+        # Hamilton dual-stratum (50/50 recent/reservoir) state-stratified 4-exec block hold-out (v4.8.3)
+        val_n = min(400, max(48, int(0.18 * len(recs))))
+        nov_trn_ids = {id(item[0]) for item in self.V_nov_train}
+        val_idx = self._stratified_block_holdout(recs, n_recent, val_n, nov_trn_ids)
+        val_set = set(val_idx)
+        trn_all_idx = [i for i in range(len(recs)) if i not in val_set]
+        self.rng.shuffle(trn_all_idx)
 
-        # Strictly non-saturated novelty anchors from V_nov_train (disjoint from V_nov_eval; graduate hubs & fuzzed seeds)
-        below_nov_trn = []
-        peak_cut = max(0.055, min(rho_cut, 0.070))
+        # Strictly label-aligned non-hub structural novelty anchors from V_nov_train (disjoint from V_nov_eval & V_val_fixed)
+        non_hub_trn = []
+        peak_cut_trn = max(0.24, min(0.38, 1.05 * rho_cut))
         for item in self.V_nov_train:
+            e1, e2, e3, hc = item[1], item[2], item[3], item[4]
             h0 = int(item[5]) if len(item) > 5 else 0
-            if (int(self.edge_hit_count[item[1]]) - h0) >= 6:
+            disc_exec = int(item[8]) if len(item) > 8 else 0
+            h0_est = float(item[9]) if len(item) > 9 else 0.0
+            age = max(0, self.execs_total - disc_exec)
+            rho_b = self._bottleneck_eff_one(ef_snap, ew_q8, e1, e2, e3, hc)
+            if rho_b > 1.0:
                 continue
-            r_n = self._bottleneck_one(ef_snap, ew_q8, item[1], item[2], item[3], item[4])
-            if r_n > 1.0:
+            peak_b = self._bottleneck_peak_one(self.peak_edge_rho, ef_snap, e1, e2, e3, hc)
+            hits_d = max(0, int(self.edge_hit_count[e1]) - h0)
+            est_d = max(0.0, float(self.edge_est_hits[e1]) - h0_est)
+            grad_hits = max(64, int(max(0.08, 0.35 * rho_cut) * age))
+            grad_est = max(160.0, max(0.12, 0.50 * rho_cut) * float(age))
+            if age >= 1024 and (hits_d >= grad_hits or est_d >= grad_est or peak_b >= peak_cut_trn):
                 continue
-            p_n = self._bottleneck_peak_one(self.peak_edge_rho, ef_snap, item[1], item[2], item[3], item[4])
-            if (r_n < rho_cut) and (p_n < peak_cut):
-                below_nov_trn.append(item[0])
+            non_hub_trn.append((rho_b, age, item[0]))
+        below_nov_trn = [enc for rho_b, age, enc in non_hub_trn if (age < 1024 or rho_b < rho_cut)]
+        if len(below_nov_trn) < min(12, len(non_hub_trn)):
+            near_cap_t = min(0.40, 1.15 * rho_cut)
+            near_t = [(rho_b, enc) for rho_b, age, enc in non_hub_trn if rho_b < near_cap_t]
+            near_t.sort(key=lambda t: t[0])
+            below_nov_trn = [enc for _, enc in near_t[:min(12, len(near_t))]]
 
         if self.mode == "freqhash":
             # Fit non-strawman coarse sketch on full held-out-clean training split (trn_all_idx)
             self.hash_model.fit_records(recs, rhos, trn_all_idx, rho_cut, nov_neg_encs=below_nov_trn)
         else:
+            trn_rec_w = sum(float(recs[i][6]) for i in trn_all_idx if i < n_recent)
+            trn_res_w = sum(float(recs[i][6]) for i in trn_all_idx if i >= n_recent)
+            if trn_rec_w > 0.0 and trn_res_w > 0.0 and self.reservoir_buf:
+                trn_frac = min(1.0, len(self.reservoir_buf) / 512.0)
+                trn_res_scale = (trn_frac * trn_rec_w) / trn_res_w
+            else:
+                trn_res_scale = 1.0
+
             pos_pool = []
             neg_pool = []
-            for idx in trn_idx:
+            nov_neg_pinned = []
+            trn_enc_ids = set()
+            for idx in trn_all_idx:
                 enc, _, _, _, _, nov_any, ipw_w = recs[idx]
                 rho_i = float(rhos[idx])
                 if rho_i > 1.0:
                     continue
-                w_raw = float(ipw_w)
+                trn_enc_ids.add(id(enc))
+                w_raw = float(ipw_w) * (1.0 if idx < n_recent else trn_res_scale)
                 if (rho_i >= rho_cut) and (nov_any == 0):
                     pos_pool.append((enc, 1.0, w_raw, 1.0))
+                elif nov_any == 1:
+                    nov_neg_pinned.append((enc, 0.0, w_raw, self.omega_nov))
                 else:
-                    mult = self.omega_nov if nov_any == 1 else 1.0
-                    neg_pool.append((enc, 0.0, w_raw, mult))
+                    neg_pool.append((enc, 0.0, w_raw, 1.0))
 
             for enc_nov in below_nov_trn:
-                neg_pool.append((enc_nov, 0.0, 1.0, self.omega_nov))
+                if id(enc_nov) not in trn_enc_ids:
+                    nov_neg_pinned.append((enc_nov, 0.0, 1.0, self.omega_nov))
 
-            if len(pos_pool) < 10 or len(neg_pool) < 10:
+            if len(pos_pool) < 10 or (len(neg_pool) + len(nov_neg_pinned)) < 10:
                 self.execs_since_train = 0
                 self.last_train_wall = time.monotonic()
                 self.cum_train_sec += (time.perf_counter() - t0)
                 return
 
             cap_half = self.M_train // 2
-            pos_sel = self.rng.sample(pos_pool, cap_half) if len(pos_pool) > cap_half else list(pos_pool)
-            neg_sel = self.rng.sample(neg_pool, cap_half) if len(neg_pool) > cap_half else list(neg_pool)
+            if len(pos_pool) > cap_half:
+                pos_sel = sorted(
+                    pos_pool,
+                    key=lambda c: -math.log(max(1e-12, self.rng.random())) / max(1e-6, c[2]),
+                )[:cap_half]
+            else:
+                pos_sel = list(pos_pool)
+            rem_neg = max(0, cap_half - len(nov_neg_pinned))
+            if len(neg_pool) > rem_neg:
+                neg_sub = sorted(
+                    neg_pool,
+                    key=lambda c: -math.log(max(1e-12, self.rng.random())) / max(1e-6, c[2]),
+                )[:rem_neg]
+            else:
+                neg_sub = list(neg_pool)
+            neg_sel = list(nov_neg_pinned[:cap_half]) + neg_sub
 
             pos_raw_sum = sum(c[2] for c in pos_sel)
             neg_raw_sum = sum(c[2] for c in neg_sel)
@@ -930,7 +1209,7 @@ class DPDNetEngine:
             y_t = torch.from_numpy(y_np)
             w_t = torch.from_numpy(w_np)
             ds = TensorDataset(X_t, y_t, w_t)
-            bs = 32 if len(trn_idx) < 500 else self.batch_size
+            bs = 32 if len(comb) < 500 else self.batch_size
             loader = DataLoader(ds, batch_size=bs, shuffle=True, drop_last=False)
 
             need_fresh = initial or ((not self.rel_on_ok) and (self.retrain_count <= 2))
@@ -941,8 +1220,8 @@ class DPDNetEngine:
                 fresh_cnn = SeqDPDNetCNN().to(self.device)
                 with torch.no_grad():
                     for p, fp in zip(self.cnn.parameters(), fresh_cnn.parameters()):
-                        p.mul_(0.78).add_(fp, alpha=0.22)
-                self.optimizer = torch.optim.Adam(self.cnn.parameters(), lr=0.6 * self.lr, weight_decay=5e-4)
+                        p.mul_(0.92).add_(fp, alpha=0.08)
+                self.optimizer = torch.optim.Adam(self.cnn.parameters(), lr=0.75 * self.lr, weight_decay=5e-4)
             else:
                 for pg in self.optimizer.param_groups:
                     pg["lr"] = self.lr
@@ -950,9 +1229,9 @@ class DPDNetEngine:
 
             n_batches = max(1, math.ceil(len(comb) / float(bs)))
             if need_fresh:
-                epochs = min(18, max(5, math.ceil(52.0 / n_batches)))
+                epochs = min(18, max(6, math.ceil(64.0 / n_batches)))
             else:
-                epochs = min(8, max(self.inc_epochs, math.ceil(20.0 / n_batches)))
+                epochs = min(8, max(self.inc_epochs, math.ceil(24.0 / n_batches)))
 
             loss_fn = nn.BCEWithLogitsLoss(reduction="none")
             self.cnn.train()
@@ -963,8 +1242,7 @@ class DPDNetEngine:
                     bw = bw.to(self.device)
                     self.optimizer.zero_grad()
                     logits = self.cnn(bx)
-                    by_smooth = by * 0.95 + 0.025
-                    loss = (loss_fn(logits, by_smooth) * bw).mean() + 0.008 * (logits.pow(2)).mean()
+                    loss = (loss_fn(logits, by) * bw).mean() + 0.016 * (logits.pow(2)).mean()
                     loss.backward()
                     self.optimizer.step()
             self.cnn.eval()
@@ -989,21 +1267,39 @@ class DPDNetEngine:
             val_scores = self._score_batch_u8(val_X)
             self.val_score_p90 = float(np.percentile(val_scores, 90))
             self.val_score_max = float(np.max(val_scores))
+            val_rec_w = sum(float(recs[i][6]) for i in val_valid if i < n_recent)
+            val_res_w = sum(float(recs[i][6]) for i in val_valid if i >= n_recent)
+            if val_rec_w > 0.0 and val_res_w > 0.0 and self.reservoir_buf:
+                val_frac = min(1.0, len(self.reservoir_buf) / 512.0)
+                val_res_scale = (val_frac * val_rec_w) / val_res_w
+            else:
+                val_res_scale = 1.0
             self.V_val_fixed = [
-                (float(sc), 1 if ((float(rhos[i]) >= rho_cut) and (recs[i][5] == 0)) else 0, float(recs[i][6]), float(rhos[i]))
+                (
+                    float(sc),
+                    1 if ((float(rhos[i]) >= rho_cut) and (recs[i][5] == 0)) else 0,
+                    float(recs[i][6]) * (1.0 if i < n_recent else val_res_scale),
+                    float(rhos[i]),
+                    i < n_recent,
+                )
                 for sc, i in zip(val_scores, val_valid)
             ]
         else:
             self.V_val_fixed = []
         self.V_probe.clear()
+        self.V_live_eval.clear()
 
         if len(self.V_nov_eval) > 0:
             nov_X = np.stack([item[0] for item in self.V_nov_eval], axis=0)
             nov_scores = self._score_batch_u8(nov_X)
-            self.V_nov_eval_scores = collections.deque([float(s) for s in nov_scores], maxlen=self.M_nov_half)
+            self.V_nov_eval_scores = [float(s) for s in nov_scores]
 
         self._calibrate_threshold(ef_snap=ef_snap, ew_q8=ew_q8)
         self._update_gate_open()
+        if self.rel_on_ok:
+            self.consec_failed_retrains = 0
+        else:
+            self.consec_failed_retrains += 1
         self.cum_train_sec += (time.perf_counter() - t0)
 
     def handle_score(self, enc_3ch: np.ndarray, c_ipc_us: int, c_cand_gen: int):
@@ -1035,7 +1331,7 @@ class DPDNetEngine:
             self.on_cands_since_train += 1
 
         score = self._score_single_u8(enc_3ch)
-        score_i = int(max(0, min(10000, round(score * 10000.0))))
+        score_i = int(max(1, min(10000, round(score * 10000.0))))
 
         if (score_i / 10000.0) >= tau:
             if self.active_mode == "ON":
@@ -1081,7 +1377,7 @@ class DPDNetEngine:
             if self.active_mode == "ON":
                 self.on_cands_since_train += 1
             sc = float(probs[idx])
-            scs[idx] = int(max(0, min(10000, round(sc * 10000.0))))
+            scs[idx] = int(max(1, min(10000, round(sc * 10000.0))))
             if (scs[idx] / 10000.0) >= tau:
                 if self.active_mode == "ON":
                     self.on_skips_since_train += 1
@@ -1148,14 +1444,17 @@ class DPDNetEngine:
         if nov_major == 1:
             nov_idx = self.nov_seen_count
             self.nov_seen_count += 1
+            self.consec_failed_retrains = 0
             h0 = int(self.edge_hit_count[e1])
+            h0_est = float(self.edge_est_hits[e1])
+            state_id = int(enc_copy[1, 7]) | (int(enc_copy[1, 8]) << 8)
             pre_sc = (score_i / 10000.0) if score_i > 0 else (self._score_single_u8(enc_copy) if self.is_trained else 0.0)
+            item_nov = (enc_copy, e1, e2, e3, hit_cnt, h0, nov_idx, state_id, self.execs_total, h0_est)
             if nov_idx % 2 == 0:
                 routed_to_eval_nov = True
-                self.V_nov_eval.append((enc_copy, e1, e2, e3, hit_cnt, h0, nov_idx))
-                self.V_nov_eval_scores.append(pre_sc)
+                self._append_stratified_nov(self.V_nov_eval, self.V_nov_eval_scores, item_nov, pre_sc)
             else:
-                self.V_nov_train.append((enc_copy, e1, e2, e3, hit_cnt, h0))
+                self._append_stratified_nov(self.V_nov_train, None, item_nov, None)
 
         if not routed_to_eval_nov:
             new_item = (enc_copy, e1, e2, e3, hit_cnt, nov_major, ipw_w)
@@ -1173,17 +1472,21 @@ class DPDNetEngine:
         if new_state == 1 and self.mode != "no_cooldown":
             self.cooldown_rem = self.N_cool
 
+        if self.is_trained and score_i > 0:
+            w_ht = (1.0 / max(1e-4, self.epsilon)) if is_probe == 1 else 1.0
+            self.V_live_eval.append((score_i / 10000.0, e1, e2, e3, hit_cnt, nov_major, w_ht))
+
         if is_probe == 1:
             self.probe_count += 1
             self.probe_exec_us_sum += exec_us
             ew_q8 = self.get_edge_weight_q8()
-            rho_now = self._bottleneck_one(self.edge_freq, ew_q8, e1, e2, e3, hit_cnt)
+            rho_now = self._bottleneck_eff_one(self.edge_freq, ew_q8, e1, e2, e3, hit_cnt)
             if rho_now <= 1.0:
                 y_obs = 1 if ((rho_now >= self.rho_sat) and (nov_major == 0)) else 0
                 self.V_probe.append((score_i / 10000.0, y_obs))
 
         if (not self.is_trained) and (self.execs_total >= self.N_warm):
-            if self.execs_since_train >= self.decay_step or self.retrain_count == 0:
+            if (self.execs_total - self.last_train_attempt_exec >= self.decay_step) or (self.last_train_attempt_exec == 0):
                 self.pending_train = True
                 self.gate_open = 0
         elif self.is_trained and (self.execs_total - self.last_stats_exec >= self.decay_step):
@@ -1191,6 +1494,7 @@ class DPDNetEngine:
 
     def check_profile_and_schedule_train(self):
         """Lightweight (< 1.5 ms) profile refresh & drift check; sets pending_train + gate_open=0 if due."""
+        self._sync_ood_rescues()
         if not self.pending_profile:
             return
         self.pending_profile = False
@@ -1211,10 +1515,15 @@ class DPDNetEngine:
                 ood_req = 96 if exec_rate < 4.0 else 128
                 interval_ok = (self.execs_since_train >= ood_req) and (since_tr_sec >= min(75.0, self.min_recover_sec * 3.0))
             elif not self.rel_on_ok:
-                rec_req = 96 if exec_rate < 4.0 else self.N_retrain_recover
-                interval_ok = (self.execs_since_train >= rec_req) and (since_tr_sec >= self.min_recover_sec)
+                rec_base = 96 if exec_rate < 4.0 else self.N_retrain_recover
+                backoff_sec = min(600.0, self.min_recover_sec * (2 ** min(5, self.consec_failed_retrains)))
+                rec_exec_req = max(rec_base, int(backoff_sec * exec_rate * 0.5)) if backoff_sec > 0.0 else rec_base
+                interval_ok = (self.execs_since_train >= rec_exec_req) and (since_tr_sec >= backoff_sec)
+            elif self.retrain_count == 1 and self.execs_total >= 640:
+                interval_ok = True
             else:
-                fast_ok = (self.execs_since_train >= self.N_retrain) and (since_tr_sec >= self.min_retrain_sec)
+                fast_exec_req = max(self.N_retrain, int(self.min_retrain_sec * exec_rate)) if self.min_retrain_sec > 0.0 else self.N_retrain
+                fast_ok = (self.execs_since_train >= fast_exec_req) and (since_tr_sec >= self.min_retrain_sec)
                 slow_ok = (exec_rate < 8.0) and (self.execs_since_train >= self.N_retrain_slow) and (since_tr_sec >= self.slow_retrain_sec)
                 interval_ok = fast_ok or slow_ok
 
@@ -1227,12 +1536,13 @@ class DPDNetEngine:
                 trig_starved = (not self.rel_on_ok) or self.ood_drift_retrain
                 live_on_rate = self.on_skips_since_train / float(max(1, self.on_cands_since_train))
                 trig_cov_shift = (
-                    (self.on_cands_since_train >= 640)
+                    (self.on_cands_since_train >= 1024)
                     and (self.h_t >= self.tau_h)
                     and (self.val_pred_rate >= 0.25)
                     and (live_on_rate < 0.22 * self.val_pred_rate)
                 )
-                if trig_prec or trig_yj or trig_fpr or trig_js or trig_starved or trig_cov_shift:
+                trig_consolidate = (self.retrain_count == 1 and self.execs_total >= 640)
+                if trig_prec or trig_yj or trig_fpr or trig_js or trig_starved or trig_cov_shift or trig_consolidate:
                     self.pending_train = True
                     self.gate_open = 0
 
@@ -1260,6 +1570,7 @@ class DPDNetEngine:
         self.run_pending_train_if_due()
 
     def flush_metrics(self, force: bool = False):
+        self._sync_ood_rescues()
         now = time.monotonic()
         if (not force) and (now - self.last_flush_wall < 30.0):
             return
@@ -1278,7 +1589,7 @@ class DPDNetEngine:
         )
         net_ratio = est_avoided_sec / total_cost_sec if total_cost_sec > 1e-6 else 0.0
         payload = {
-            "version": "dpdnet-v4.6.3",
+            "version": "dpdnet-v4.8.3",
             "mode": self.mode,
             "sens_guide": self.sens_guide,
             "device": str(self.device),
@@ -1286,6 +1597,7 @@ class DPDNetEngine:
             "elapsed_sec": round(elapsed, 2),
             "candidates_generated": self.candidates_gen,
             "candidates_skipped": self.candidates_skip,
+            "c_ood_rescues": self.last_c_ood_rescues,
             "candidates_executed": self.execs_total,
             "skip_rate_pct": round(100.0 * self.candidates_skip / max(1, self.candidates_gen), 2),
             "execs_per_sec": round(self.execs_total / elapsed, 3),
@@ -1299,6 +1611,7 @@ class DPDNetEngine:
             "cum_profile_sec": round(self.cum_profile_sec, 3),
             "cum_train_sec": round(self.cum_train_sec, 3),
             "retrain_count": self.retrain_count,
+            "consec_failed_retrains": self.consec_failed_retrains,
             "step_up_count": self.step_up_count,
             "estimated_avoided_sec": round(est_avoided_sec, 3),
             "total_cost_sec": round(total_cost_sec, 3),
@@ -1333,13 +1646,14 @@ class DPDNetEngine:
                 "v_nov_train_len": len(self.V_nov_train),
                 "v_val_len": len(self.V_val_fixed),
                 "v_probe_len": len(self.V_probe),
+                "v_live_eval_len": len(self.V_live_eval),
             },
             "hyperparams": {
                 "in_channels": ENC_CH, "seq_len": ENC_LEN,
                 "N_warm": self.N_warm, "N_prog": self.N_prog,
                 "N_recent": self.N_recent, "N_res": self.N_res,
                 "decay_step": self.decay_step, "rho_floor": self.rho_floor,
-                "pi_max": self.pi_max, "tau_h": self.tau_h,
+                "rho_cap": self.rho_cap, "pi_max": self.pi_max, "tau_h": self.tau_h,
                 "tau_cov": self.tau_cov, "tau_state": self.tau_state,
                 "tau_prec": self.tau_prec, "tau_youden": self.tau_youden,
                 "tau_fpr": self.tau_fpr, "tau_gain": self.tau_gain,

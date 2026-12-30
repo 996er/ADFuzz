@@ -248,10 +248,7 @@ static void cache_msg_span(kliter_t(lms) *start, kliter_t(lms) *end_excl,
   }
 }
 
-void dpdnet_cache_session_context(klist_t(lms) *kl_messages,
-                                  kliter_t(lms) *m2_prev,
-                                  kliter_t(lms) *m2_next,
-                                  const u8 *parent_buf, u32 parent_len) {
+void dpdnet_update_parent_buf(const u8 *parent_buf, u32 parent_len) {
   if (!parent_buf || parent_len == 0) {
     g_has_parent = 0;
     g_parent_len = 0;
@@ -263,7 +260,7 @@ void dpdnet_cache_session_context(klist_t(lms) *kl_messages,
     if (g_parent_raw_cap < cp) {
       uint32_t ncap = (cp < 4096u) ? 4096u : cp;
       uint8_t *nb = (uint8_t *)realloc(g_parent_raw, ncap);
-      if (!nb) PFATAL("dpdnet_cache_session_context: realloc failed");
+      if (!nb) PFATAL("dpdnet_update_parent_buf: realloc failed");
       g_parent_raw = nb;
       g_parent_raw_cap = ncap;
     }
@@ -281,6 +278,19 @@ void dpdnet_cache_session_context(klist_t(lms) *kl_messages,
       memcpy(g_parent_tail256 + (256u - parent_len), parent_buf, parent_len);
     }
   }
+}
+
+void dpdnet_inc_ood_rescue(void) {
+  if (g_shm) {
+    __sync_fetch_and_add(&g_shm->c_ood_rescues, 1ULL);
+  }
+}
+
+void dpdnet_cache_session_context(klist_t(lms) *kl_messages,
+                                  kliter_t(lms) *m2_prev,
+                                  kliter_t(lms) *m2_next,
+                                  const u8 *parent_buf, u32 parent_len) {
+  dpdnet_update_parent_buf(parent_buf, parent_len);
   g_has_sens = 0;
   g_sens_queried_this_seed = 0;
 
@@ -659,24 +669,36 @@ static void encode_candidate_to(uint8_t dst[DPDNET_CH][DPDNET_ENC_LEN],
   if (out_len <= DPDNET_ENC_LEN && (!g_has_parent || g_parent_len <= DPDNET_ENC_LEN)) {
     encode_short_1024(ch0, out_buf, out_len);
     if (g_has_parent) {
-      for (uint32_t i = 0; i < DPDNET_ENC_LEN; i++) {
-        uint8_t d = ch0[i] ^ g_parent_ch0[i];
-        ch2[i] = d;
-        if (d) {
-          diff_bytes++;
-          if (first_diff_pos == 255) first_diff_pos = (i < 255) ? i : 254;
-        }
-      }
-      if (out_len != g_parent_len) {
-        uint32_t lo = (out_len < g_parent_len) ? out_len : g_parent_len;
-        uint32_t hi = (out_len > g_parent_len) ? out_len : g_parent_len;
-        uint32_t lim = (hi < DPDNET_ENC_LEN) ? hi : DPDNET_ENC_LEN;
-        for (uint32_t i = lo; i < lim; i++) {
-          if (ch2[i] == 0) {
-            ch2[i] = 0xFF;
+      if (out_len == g_parent_len || !out_buf || !g_parent_raw) {
+        for (uint32_t i = 0; i < DPDNET_ENC_LEN; i++) {
+          uint8_t d = ch0[i] ^ g_parent_ch0[i];
+          ch2[i] = d;
+          if (d) {
             diff_bytes++;
             if (first_diff_pos == 255) first_diff_pos = (i < 255) ? i : 254;
           }
+        }
+      } else {
+        memset(ch2, 0, DPDNET_ENC_LEN);
+        uint32_t min_l = (out_len < g_parent_raw_len) ? out_len : g_parent_raw_len;
+        uint32_t lcp = 0u;
+        while (lcp < min_l && out_buf[lcp] == g_parent_raw[lcp]) lcp++;
+        int delta = (int)out_len - (int)g_parent_raw_len;
+        first_diff_pos = (lcp < 254u) ? lcp : 254u;
+        for (uint32_t i = lcp; i < out_len; i++) {
+          int pi = (int)i - delta;
+          uint8_t d = (pi >= (int)lcp && pi < (int)g_parent_raw_len)
+                          ? (uint8_t)(out_buf[i] ^ g_parent_raw[pi])
+                          : 0xFFu;
+          if (delta > 0 && i < lcp + (uint32_t)delta && d == 0u) d = 0xFFu;
+          ch2[i] = d;
+          if (d) diff_bytes++;
+        }
+        if (delta < 0) {
+          uint32_t del_cnt = (uint32_t)(-delta);
+          uint32_t dm = (lcp < DPDNET_ENC_LEN) ? lcp : (DPDNET_ENC_LEN - 1u);
+          if (ch2[dm] == 0u) ch2[dm] = 0xFFu;
+          diff_bytes += del_cnt;
         }
       }
     } else {
@@ -765,6 +787,35 @@ uint32_t dpdnet_profile_edges(const u8 *trace_bits, const u8 *var_bytes, u32 ipw
   uint32_t hit_cnt = 0;
   if (ipw_mult < 1u) ipw_mult = 1u;
   uint32_t add_q8 = 256u * ipw_mult;
+
+  /* Guard against timeout/crash full-bitmap dumps (>16,384 nonzero slots) before modifying SHM */
+  if (!trace_bits) {
+    if (out_e1) *out_e1 = 0;
+    if (out_e2) *out_e2 = 0;
+    if (out_e3) *out_e3 = 0;
+    if (out_hit_cnt) *out_hit_cnt = 0;
+    if (out_coarse_hash) *out_coarse_hash = 0;
+    return 0x7FFFFFFFu;
+  }
+  uint32_t raw_nonzero = 0u;
+  for (u32 w = 0; w < MAP_SIZE / 64; w++) {
+    const u8 *p = trace_bits + (w << 6);
+    const uint64_t *p64 = (const uint64_t *)p;
+    uint64_t any = p64[0] | p64[1] | p64[2] | p64[3] |
+                   p64[4] | p64[5] | p64[6] | p64[7];
+    if (!any) continue;
+    for (u32 b = 0; b < 64; b++) {
+      if (p[b]) raw_nonzero++;
+    }
+  }
+  if (raw_nonzero == 0u || raw_nonzero > 16384u) {
+    if (out_e1) *out_e1 = 0;
+    if (out_e2) *out_e2 = 0;
+    if (out_e3) *out_e3 = 0;
+    if (out_hit_cnt) *out_hit_cnt = 0;
+    if (out_coarse_hash) *out_coarse_hash = 0;
+    return 0x7FFFFFFFu;
+  }
 
   if (g_shm) {
     g_edge_decay_counter++;
@@ -1131,6 +1182,7 @@ u32 dpdnet_batch_decide(u32 k_slot, u32 rng_seed,
     } else if (dpdnet_consec_skips >= DPDNET_MAX_CONSEC_SKIPS) {
       dpdnet_consec_skips = 0;
       infer_run++;
+      dpdnet_inc_ood_rescue();
       out_win_idx[n_win] = i;
       out_win_dec[n_win] = DPDNET_DEC_RUN;
       out_win_sc[n_win] = g_shm->batch_score[i];
